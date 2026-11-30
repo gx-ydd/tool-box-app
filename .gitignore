@@ -1,0 +1,116 @@
+# ==================== Flutter / Dart ====================
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+coverage/
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dartServer/
+
+# Flutter generated files
+app.*.symbols
+app.*.map.json
+**/generated_plugin_registrant.dart
+
+# ==================== IntelliJ IDEA / Android Studio ====================
+.idea/
+*.iml
+*.ipr
+*.iws
+out/
+
+# ==================== VS Code ====================
+.vscode/
+
+# ==================== Android ====================
+.gradle/
+**/android/.gradle/
+**/android/.kotlin/
+**/android/local.properties
+**/android/captures/
+**/android/.cxx/
+**/android/app/debug/
+**/android/app/profile/
+**/android/app/release/
+**/android/app/build/
+**/android/key.properties
+**/android/**/GeneratedPluginRegistrant.java
+
+# Android signing files
+*.jks
+*.keystore
+
+# Android packages
+*.apk
+*.aab
+
+# ==================== iOS ====================
+**/ios/Pods/
+**/ios/.symlinks/
+**/ios/Flutter/ephemeral/
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/flutter_export_environment.sh
+**/ios/Flutter/App.framework/
+**/ios/Flutter/Flutter.framework/
+**/ios/Flutter/Flutter.podspec
+**/ios/Runner/GeneratedPluginRegistrant.h
+**/ios/Runner/GeneratedPluginRegistrant.m
+
+# iOS signing files
+*.p12
+*.mobileprovision
+*.provisionprofile
+
+# ==================== Xcode ====================
+**/DerivedData/
+**/xcuserdata/
+*.xcuserstate
+*.moved-aside
+*.xccheckout
+*.xcscmblueprint
+*.ipa
+*.dSYM
+*.dSYM.zip
+
+# ==================== macOS ====================
+**/macos/Pods/
+**/macos/Flutter/ephemeral/
+
+# ==================== Windows / Linux ====================
+**/windows/flutter/ephemeral/
+**/linux/flutter/ephemeral/
+
+# ==================== Environment / Secrets ====================
+.env
+.env.*
+!.env.example
+!.env.template
+*.pem
+*.key
+
+# ==================== Operating System ====================
+.DS_Store
+.AppleDouble
+.LSOverride
+.Spotlight-V100
+.Trashes
+._*
+Thumbs.db
+Desktop.ini
+
+# ==================== Logs / Temporary Files ====================
+*.log
+*.tmp
+*.temp
+*.swp
+*.swo
+*.bak
+*.orig
+*~
+.history/
+.svn/
+/.workbuddy/
