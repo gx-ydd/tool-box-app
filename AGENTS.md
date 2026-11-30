@@ -1,127 +1,274 @@
-# AGENTS.md — zodiac 项目协作开发指引
+# AGENTS.md
 
-> 本文档供 AI 助手与开发者协作时快速理解项目结构与约定。修改代码前请先阅读。
+> 本文件定义本项目的 AI 协作与工程规范。
+> **注意**：第 2、3 章描述的是推荐架构，与本项目**当前实际实现存在差异**，落地前请先阅读文末「附录 A：项目现状对照」。
 
-## 1. 项目概览
+## 1. 基本原则
 
-- **项目名**：`zodiac`
-- **类型**：Flutter App（Android / iOS / Web 三端）
-- **业务**：「玩 Android」（wanandroid.com）第三方客户端，包含首页文章、热门搜索、知识体系、个人中心、登录/注册等模块。
-- **后端接口**：`https://wanandroid.com`（定义在 `lib/http/http_client.dart` 的 `baseUrl`）。
-- **Dart SDK**：`^3.12.2`，Material 3，启用 `flutter gen-l10n`（`generate: true`）。
-- **设计稿尺寸**：375 × 812（`ScreenUtilInit` 的 `designSize`），所有尺寸用 `.w / .h / .r / .sp` 适配。
+- 使用中文沟通、编写必要的注释及项目文档。
+- 遵循 Flutter 官方最佳实践和 Effective Dart 规范。
+- 优先考虑代码的可读性、可维护性、安全性和可测试性。
+- 遵循 KISS、DRY、YAGNI、SOLID 原则，避免过度设计。
+- 修改前先理解现有代码、项目结构和业务逻辑。
+- 优先复用现有组件、工具类和基础能力，避免重复实现。
+- 仅修改与当前任务相关的代码，不随意重构无关模块。
+- 不擅自修改业务需求、技术栈、依赖版本和公共接口。
 
-## 2. 目录结构
+## 2. 技术栈
 
-```
+推荐技术方案，已有实现优先：
+
+- 开发框架：Flutter / Dart
+- 项目架构：Feature First + MVVM
+- 状态管理：Riverpod
+- 路由管理：go_router
+- 网络请求：Dio
+- 数据模型：Freezed / json_serializable
+- 本地存储：shared_preferences
+- 安全存储：flutter_secure_storage
+- 国际化：flutter_localizations / intl
+- 代码检查：flutter_lints
+- 测试框架：flutter_test
+
+禁止未经确认引入不必要的第三方依赖或替换现有技术方案。
+
+## 3. 项目结构
+
+```text
 lib/
-├── main.dart                  # 入口：ScreenUtilInit + MaterialApp，initialRoute = RoutePath.tab
-├── common_ui/                 # 公共 UI 组件
-│   ├── common_style.dart      # commonInput / whiteBorderButton 等通用组件
-│   ├── html_text.dart         # HtmlText：去除 HTML 标签后显示纯文本
-│   └── navigation/            # 底部导航栏封装（NavigationBarWidget + NavigationBarItem）
-├── http/                      # 网络层
-│   ├── http_client.dart       # HttpClient 单例，封装 get/post/postForm/put/delete/upload/download
-│   ├── base_rsp_model.dart    # BaseRspModel<T> 统一响应模型
-│   ├── rsp_interceptor.dart   # 业务错误码拦截器（统一 Toast + reject）
-│   └── CookieInterceptor.dart # Cookie 存取（登录时保存 Set-Cookie，请求时带上）
-├── repository/                # 数据模型（手写 fromJson / toJson）
-├── route/
-│   ├── routes.dart            # Routes.generateRoute + RoutePath 路由常量
-│   └── route_utils.dart       # RouteUtils：push/pop/pushNamed 等跳转封装 + navigatorKey
-├── utils/
-│   ├── constants.dart         # SharedPreferences 的 key 常量
-│   ├── sp_utils.dart          # SpUtils：本地持久化封装（含对象/对象列表存取）
-│   └── string_utils.dart      # 字符串工具
-└── pages/                     # 按功能模块划分，每个模块 = page + vm
-    ├── auth/                  # login_page/login_vm、register_page/register_vm
-    ├── home/                  # home_page/home_vm（首页 Banner + 文章列表）
-    ├── hot_key/               # hot_key_page/hot_key_vm（热词 + 常用网站）
-    ├── knowledge/             # knowledge_page/knowledge_vm + detail/（详情，占位）
-    ├── personal/              # personal_page（个人中心，无独立 VM）
-    ├── tab_page.dart          # 主框架：IndexedStack + BottomNavigationBar（4 个 Tab）
-    └── web_view_page.dart     # 网页页（当前为占位实现）
+├── main.dart              # 应用入口
+├── bootstrap.dart         # 应用初始化
+├── app/                   # 全局应用配置
+│   ├── config/            # 环境配置
+│   ├── router/            # 路由管理
+│   └── theme/             # 主题样式
+├── core/                  # 基础能力
+│   ├── constants/
+│   ├── network/
+│   ├── storage/
+│   ├── exceptions/
+│   ├── extensions/
+│   ├── logger/
+│   └── utils/
+├── shared/                # 跨业务公共能力
+│   ├── widgets/
+│   ├── models/
+│   └── providers/
+├── features/              # 业务模块
+│   └── feature_name/
+│       ├── data/
+│       │   ├── models/
+│       │   ├── repositories/
+│       │   └── services/
+│       ├── domain/        # 可选，复杂业务逻辑
+│       └── presentation/
+│           ├── pages/
+│           ├── widgets/
+│           └── view_models/
+└── l10n/                  # 国际化资源
+
+assets/                    # 静态资源
+test/                      # 单元及组件测试
+integration_test/           # 集成测试
+docs/                      # 项目文档
 ```
 
-## 3. 架构与分层约定
+- 按业务功能划分模块，模块内部按职责分层。
+- 仅在实际需要时创建目录，不生成无意义的空目录。
+- `core` 不依赖具体业务模块。
+- `shared` 仅存放真正跨模块复用的能力。
+- 禁止循环依赖和跨模块直接访问内部实现。
 
-采用 **Page → ViewModel → HttpClient → Repository(数据模型)** 的单向分层：
+## 4. 架构规范
 
-- **Page（`xxx_page.dart`）**：`StatefulWidget` + `_XxxPageState`。在 State 中持有 `ViewModel` 实例，`initState` 里发起初始请求，用 `ChangeNotifierProvider(create: (_) => viewModel)` 包裹 UI，用 `Consumer<XxxViewModel>` 订阅数据变化重建界面。
-- **ViewModel（`xxx_vm.dart`）**：`with ChangeNotifier`（或 `extends ChangeNotifier`），持有页面状态，调用 `HttpClient` 拿数据后 `notifyListeners()`。见 `home_vm.dart` / `hot_key_vm.dart`。
-- **Repository（`repository/`）**：纯数据模型，手写 `XxxData.fromJson(dynamic json)` 构造器与 `toJson()`。命名习惯：外层响应类 + 内部类（如 `HomeListData` → `Data` → `HomeListItem` → `HomeListTag`）。
-- **HTTP（`http/`）**：全局单例 `HttpClient.instance`，统一处理 baseUrl、超时、Header、业务错误码与 Cookie。
+- View：负责 UI 展示及用户交互。
+- ViewModel：负责页面状态、交互逻辑及业务协调。
+- Repository：负责数据管理、缓存及数据源协调。
+- Service：负责 API、数据库及外部服务访问。
+- Domain：负责复杂业务规则，按需引入。
 
-> ⚠️ 状态管理实际用的是 **provider + ChangeNotifier**。`pubspec.yaml` 虽引入了 `flutter_riverpod`、`go_router`、`freezed`、`json_serializable`，但**代码中均未使用**。新增功能请沿用现有 provider 方案，除非用户明确要求迁移。
+依赖方向：
 
-## 4. 网络层用法
-
-统一响应结构为 `{ errorCode, errorMsg, data }`，`errorCode == 0` 表示成功。
-
-```dart
-// GET 请求 + converter 映射数据模型
-final result = await HttpClient.instance.get<HomeBannerData>(
-  '/banner/json',
-  converter: (data) => HomeBannerData.fromJson(data as Map<String, dynamic>),
-);
-final list = result.data; // List<BannerData>
-
-// POST 表单（登录/注册用）
-await HttpClient.instance.postForm<LoginRspData>(
-  '/user/login',
-  data: {'username': username, 'password': password},
-  converter: (data) => LoginRspData.fromJson(data),
-);
+```text
+View → ViewModel → Repository → Service
 ```
 
-- `RspInterceptor` 会对非 0 业务码统一 `Fluttertoast.showToast` 并 `reject`（产生 `ApiException`）；`passErrorCodes`（-1001、10001）放行给 ViewModel 自行处理。
-- ViewModel 里如需捕获错误，用 `on ApiException catch (e)`，见 `register_vm.dart`。
-- `CookieInterceptor` 在登录响应中保存 `Set-Cookie`，后续请求自动带上 Cookie（玩安卓的收藏等操作依赖 Cookie）。
-- 请求/响应日志在 `kDebugMode` 下由内置拦截器打印。
+- UI 不直接访问网络、数据库或本地存储。
+- 数据层不得依赖 UI 层或 BuildContext。
+- 业务逻辑与 UI 展示分离。
+- 优先使用组合和依赖注入，避免不必要的继承及全局单例。
+- 简单业务不强制增加抽象层。
 
-## 5. 路由用法
+## 5. 代码规范
 
-- 路由常量集中在 `RoutePath`（`routes.dart`）：`tab='/'`、`webViewPage`、`login`、`register`。
-- 命名路由：用 `RouteUtils.pushForNamed(context, RoutePath.login)`；无需 context 时用 `RouteUtils.navigator.pushNamed(...)`（全局 `navigatorKey`）。
-- 直接推页面：`RouteUtils.push(context, SomePage())`。
-- 新增页面：① 在 `RoutePath` 加常量；② 在 `Routes.generateRoute` 的 switch 加 case；③ 如为 Tab 则在 `tab_page.dart` 的 `pages` 列表加页面。
+- 文件及目录：`snake_case`。
+- 类、枚举、扩展类型：`UpperCamelCase`。
+- 方法、变量、常量：`lowerCamelCase`。
+- 私有成员使用 `_` 前缀。
+- 使用语义明确的英文命名，避免无意义缩写。
+- 优先使用 `final` 和 `const`。
+- 优先使用明确类型，避免滥用 `dynamic`、`as` 和 `!`。
+- 使用空安全机制，明确处理可空数据。
+- 公共 API 应具有明确的参数类型及返回类型。
+- 方法和类保持单一职责，复杂逻辑及时拆分。
+- 避免魔法数字、硬编码配置和重复代码。
+- 使用 `///` 编写必要的公共 API 文档注释。
+- 注释解释设计原因及业务约束，而非重复描述代码。
+- 不提交无用代码、调试代码、无效注释及未使用的 import。
+- 不手动修改 `.g.dart`、`.freezed.dart` 等自动生成文件。
 
-## 6. 本地存储
+## 6. UI 开发规范
 
-- 统一用 `SpUtils`（`utils/sp_utils.dart`），支持基本类型、`List<String>`、对象、对象列表（传入 `toJson` / `fromJson`）。
-- key 定义在 `Constants`（`constants.dart`）：`UESR_INFO_KEY`（登录信息）、`SP_COOKIE_LIST`（Cookie 列表）。注意 `UESR_INFO_KEY` 现有拼写（UESR），改动需同步所有引用。
-- 登录信息保存示例见 `login_page.dart`：`SpUtils.saveObject(Constants.UESR_INFO_KEY, logRes, (v) => v.toJson())`。
+- 优先使用 Flutter 原生组件及现有公共组件。
+- 统一通过 Theme、ColorScheme 管理颜色和字体。
+- 统一管理间距、圆角、尺寸及设计资源。
+- 禁止在页面中重复硬编码样式和可见业务文案。
+- 复杂页面拆分为独立 Widget，避免过大的 build 方法。
+- 优先使用 `const` Widget，减少不必要的重建。
+- 长列表使用懒加载构建方式。
+- 兼容不同屏幕尺寸、安全区域及键盘弹出场景。
+- 遵循项目现有主题、深色模式和国际化规范。
+- 异步页面必须合理处理 Loading、Success、Empty、Error 状态。
+- 异步操作后使用 BuildContext 前检查 mounted。
+- 正确释放 Controller、FocusNode、Timer、StreamSubscription 等资源。
 
-## 7. 新增功能模块标准流程
+## 7. 状态管理规范
 
-1. 在 `repository/` 新建数据模型（手写 `fromJson` / `toJson`）。
-2. 在 `http_client.dart` 确认接口路径，用 `HttpClient.instance.get/post` + `converter` 请求。
-3. 在模块目录新建 `xxx_vm.dart`（`with ChangeNotifier`，持有状态与请求方法，结束后 `notifyListeners()`）。
-4. 新建 `xxx_page.dart`（`ChangeNotifierProvider` + `Consumer`），尺寸用 `.w/.h/.r/.sp`。
-5. 如需独立路由，补 `RoutePath` 常量和 `Routes.generateRoute` 的 case；如需 Tab，补 `tab_page.dart`。
-6. 图标放 `assets/icons/`，并在 `pubspec.yaml` 的 `flutter.assets` 中确认目录已包含（当前为 `assets/icons/`）。
+- 全局及业务状态使用项目统一的状态管理方案。
+- 简单组件内部状态可使用 StatefulWidget。
+- 优先使用不可变状态对象，禁止随意修改共享状态。
+- ViewModel 不持有 BuildContext 或 Widget。
+- UI 通过监听状态刷新，不直接修改业务状态。
+- 避免重复请求、状态竞争及无效刷新。
+- Provider 应按实际使用范围管理生命周期。
+- 禁止在 build 方法中直接执行具有副作用的业务操作。
 
-## 8. 常用命令
+## 8. 网络与数据规范
+
+- 统一通过网络客户端发起 HTTP 请求。
+- 统一管理 Base URL、超时、认证、拦截器和异常处理。
+- API 请求及响应使用明确的数据模型。
+- Repository 负责协调远程数据与本地数据。
+- 正确处理断网、超时、认证失效及服务器异常。
+- 合理处理请求取消、重复请求及幂等重试。
+- 禁止吞掉异常或使用空 catch 块。
+- 禁止在生产环境关闭 HTTPS 证书校验。
+- 禁止在日志中输出 Token、密码及用户敏感信息。
+
+## 9. 配置与安全规范
+
+- 区分 dev、test、prod 环境。
+- 使用统一配置管理或 `--dart-define` 注入环境参数。
+- 禁止硬编码账号、密码、Token、密钥及环境地址。
+- 敏感用户凭证使用安全存储。
+- 不在客户端保存服务端私钥或其他服务端机密。
+- 不提交 `.env`、签名文件及本地敏感配置。
+- 用户输入及外部数据必须进行必要校验。
+- 遵循最小权限原则，不申请无关系统权限。
+
+## 10. 测试与质量规范
+
+- 新增或修改核心业务逻辑时，应补充对应测试。
+- 测试目录与业务模块结构保持一致。
+- 覆盖正常流程、边界条件及异常场景。
+- 修复 Bug 时优先补充回归测试。
+- 保持现有测试通过，不得通过删除测试或降低检查规则掩盖问题。
+
+代码修改后执行必要的检查：
 
 ```bash
-flutter pub get          # 拉取依赖
-flutter run              # 运行
-flutter analyze          # 静态分析
-flutter test             # 运行测试（test/widget_test.dart）
-dart run build_runner build --delete-conflicting-outputs  # 代码生成（当前未启用 freezed/json 注解）
+dart format .
+flutter analyze
+flutter test
 ```
 
-## 9. 已知问题 / 技术债（供参考，非本次改动范围）
+涉及代码生成时，按项目配置执行：
 
-- `fluttertoast`、`html_unescape` 被放在 `dev_dependencies`，但运行时代码（`lib/`）中直接使用；`html_text.dart` 还引用了 `package:html/parser.dart`（`html` 未在 pubspec 中显式声明，目前靠传递依赖）。建议后续移至 `dependencies` 并显式声明 `html`。
-- `pages/knowledge/detail/knowledge_detail_tab_page.dart` 为空文件（占位）。
-- `web_view_page.dart` 的 `url` 字段未真正加载网页（无 webview 插件，当前为占位 UI）。
-- `main.dart` 中 `MaterialApp.title` 仍为 `'Flutter Demo'`，主题 seedColor 为 `deepPurple`，尚未品牌化。
-- 仓库目前未初始化 Git（无 `.git` 目录）。
+```bash
+dart run build_runner build --delete-conflicting-outputs
+```
 
-## 10. 编码规范
+提交前确保新增代码无分析错误、警告及格式问题。
 
-- 遵循 `analysis_options.yaml`（`flutter_lints/flutter.yaml`）。
-- 中文注释为主；类名 `UpperCamelCase`，变量/方法 `lowerCamelCase`，私有成员下划线开头。
-- 数据模型字段多用可空类型（`String?` / `num?` / `int?`），解析时做空值保护。
-- 修改后运行 `flutter analyze` 确认无新增告警。
+## 11. Git 规范
+
+使用 Conventional Commits：
+
+```text
+feat: 新增功能
+fix: 修复问题
+refactor: 代码重构
+perf: 性能优化
+style: 格式调整
+docs: 文档修改
+test: 测试修改
+build: 构建及依赖调整
+ci: 持续集成
+chore: 工程维护
+```
+
+- 提交信息应准确描述修改内容。
+- 禁止提交构建产物、IDE 缓存及敏感文件。
+- Flutter App 必须保留 `pubspec.lock`。
+- 未经用户授权，不执行 Git 提交、推送、强制覆盖或破坏性操作。
+- 不覆盖或撤销用户已有的代码修改。
+
+## 12. AI 执行规范
+
+执行任务时遵循以下流程：
+
+1. 理解需求及检查现有相关代码。
+2. 确认影响范围及现有实现方式。
+3. 优先采用最小、合理的修改方案。
+4. 完成实际代码实现，不使用伪代码替代。
+5. 执行相关格式化、静态检查及测试。
+6. 检查修改内容，确保无无关变更。
+7. 总结修改内容、验证结果及遗留问题。
+
+严格禁止：
+
+- 编造不存在的 API、类、方法、文件及依赖。
+- 未经确认修改核心架构或公共接口。
+- 随意添加第三方依赖或升级 SDK。
+- 大范围重构与当前任务无关的代码。
+- 使用临时 Mock、假数据或 TODO 代替正式业务实现，除非任务明确要求。
+- 为绕过错误而关闭类型检查、静态检查及测试。
+- 未经授权删除重要文件、清空数据或修改生产配置。
+- 声称执行了实际未执行的命令或测试。
+
+遇到重大架构调整、破坏性修改或关键业务歧义时，应先说明影响并获得确认。无法完成验证时，必须明确说明原因。
+
+## 13. 官方参考
+
+- Flutter：https://docs.flutter.dev/
+- Effective Dart：https://dart.dev/effective-dart
+- Flutter Architecture：https://docs.flutter.dev/app-architecture
+- Dart Linter：https://dart.dev/tools/linter-rules
+
+---
+
+## 附录 A：项目现状对照
+
+> 第 2、3 章为**推荐架构**。下表为本项目 `zodiac` 的真实实现。**在项目完成架构迁移前，新增/修改代码一律以「实际实现」列为准**，避免误用未落地的技术导致编译失败或行为异常。
+
+| 维度 | 规范推荐 | 项目实际实现 | 落地状态 |
+| --- | --- | --- | --- |
+| 状态管理 | Riverpod | `provider` + `ChangeNotifier`（页面用 `ChangeNotifierProvider` + `Consumer`） | ⚠️ 不一致，以 provider 为准 |
+| 路由管理 | go_router | 手写 `Routes.generateRoute` + `RoutePath` 常量 + `RouteUtils`（全局 navigatorKey） | ⚠️ 不一致，以手写路由为准 |
+| 数据模型 | Freezed / json_serializable | 手写 `fromJson` / `toJson`（`lib/repository/`） | ⚠️ 不一致，以手写模型为准 |
+| 目录结构 | Feature First（`features/` + `core/` + `shared/`） | `pages/` + `http/` + `repository/` + `route/` + `utils/` + `common_ui/` | ⚠️ 不一致，以现有目录为准 |
+| 网络请求 | Dio | Dio，封装为 `HttpClient.instance` 单例 + 拦截器（`RspInterceptor` / `CookieInterceptor`） | ✅ 一致 |
+| 本地存储 | shared_preferences | `SpUtils`（shared_preferences 封装） | ✅ 一致 |
+| 安全存储 | flutter_secure_storage | 已引入依赖，当前未实际使用 | ➖ 已声明未使用 |
+| 国际化 | flutter_localizations / intl | 已开启 `generate: true`，尚无 `l10n` 资源 | ➖ 未启用业务 |
+| 代码检查 | flutter_lints | `analysis_options.yaml` 启用 `flutter_lints/flutter.yaml` | ✅ 一致 |
+| 测试框架 | flutter_test | `test/widget_test.dart`（脚手架默认） | ✅ 一致 |
+| 屏幕适配 | 规范未提及 | `flutter_screenutil`，设计稿 375×812，尺寸用 `.w/.h/.r/.sp` | ➕ 项目特有约定 |
+| 后端地址 | 规范未提及 | `https://wanandroid.com`（`lib/http/http_client.dart` 的 `baseUrl`） | ➕ 项目特有 |
+
+**其他已声明但未使用的依赖**：`go_router`、`flutter_riverpod`、`pretty_dio_logger`、`freezed`、`freezed_annotation`、`json_annotation`、`json_serializable`、`build_runner`。在明确迁移前，不要假设这些库已在使用。
+
+**已知技术债**（详见 README「已知问题」）：
+- `fluttertoast`、`html_unescape` 位于 `dev_dependencies` 但运行时代码直接使用；`html` 包未显式声明（靠传递依赖）。
+- `pages/knowledge/detail/knowledge_detail_tab_page.dart` 为空文件；`web_view_page.dart` 的 `url` 未真正加载网页。
+- 仓库尚未初始化 Git。
