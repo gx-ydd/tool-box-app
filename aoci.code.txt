@@ -1,0 +1,163 @@
+#AOCI-CODE-VOLUME: 1
+
+===/<repository>/===
+.gitattributes[FG6T]: F:声明仓库文本统一以 LF 行尾检出 | R:- | A:- | S:aoci 基线按原始字节比对，Windows 默认 autocrlf 改写会把文本检出为 CRLF 使整棵树被误判陈旧
+.gitignore[FG6S]: F:声明 Flutter/Dart 构建产物、IDE、Android/iOS 生成物、密钥与临时文件的忽略规则 | R:- | A:- | S:.env 与 .env.* 被忽略但放行 .env.example/.env.template，密钥文件(*.pem/*.key/*.jks/*.keystore)一律忽略以防入库
+.metadata[FV5T]: F:记录 Flutter 项目 revision、stable 渠道及 android/ios/web 各平台 migration 基线 | R:- | A:- | S:lib/main.dart 与 ios/Runner.xcodeproj/project.pbxproj 被列为 unmanaged_files，flutter migrate 不会接管这两个文件
+AGENTS.md[SG9M]: F:项目 AI 协作与工程规范，含推荐架构、分层、代码/UI/状态/网络/安全/测试/Git 规范及现状对照 | R:- | A:- | S:第2/3章为推荐架构(Riverpod/go_router/Freezed/Feature First)，与项目实际(provider/手写路由/手写模型/pages 结构)不符，迁移前以附录A现状为准；文末由 aoci init 追加认知区块
+README.md[SG7S]: F:项目技术选型、目录结构、架构与快速开始说明，非业务功能文档 | R:- | A:- | S:明确 go_router/riverpod/freezed/build_runner 等仅声明未使用；实际为 provider+手写路由+手写模型，新增功能须沿用现状
+analysis_options.yaml[FQ6T]: F:启用 flutter_lints/flutter.yaml 推荐 lint 集合以配置 Dart 静态分析 | R:- | A:- | S:-
+devtools_options.yaml[FG3T]: F:Dart DevTools 设置占位文件，extensions 列表为空 | R:- | A:- | S:-
+pubspec.lock[FC6L]: F:pub 依赖锁文件，固定全部直接与传递依赖的来源、版本和校验值 | R:code:pubspec.yaml | A:packages,sdks | S:hosted 包来源统一为 pub.flutter-io.cn 镜像，换源需同步调整环境；sdks 约束 dart 不低于 3.12.2 且 flutter 不低于 3.44.0
+pubspec.yaml[FC8T]: F:Flutter 包清单，声明 SDK 约束、依赖、资源目录与本地化开关 | R:code:pubspec.lock | A:environment,dependencies,dev_dependencies,flutter.assets | S:go_router、riverpod、freezed、build_runner 仅声明未实际使用，项目实际为 provider 加手写路由与手写模型；fluttertoast 与 html_unescape 放在 dev_dependencies 却被运行时代码引用；assets 只启用 assets/icons/
+
+===/<repository>/android/===
+.gitignore[FV5T]: F:忽略 Android 构建产物、Gradle 缓存、local.properties 与签名密钥 | R:- | A:- | S:key.properties 与 *.keystore/*.jks 被显式忽略，防止签名密钥误提交
+build.gradle.kts[FV6T]: F:配置 Android 根项目仓库源、统一构建目录到项目根 build/ 并注册 clean 任务 | R:- | A:clean | S:所有子项目 build 目录重定向到根 build/<module>，避免与 Flutter 自身 build/ 目录冲突
+gradle.properties[FV6T]: F:配置 Gradle JVM 堆参数、AndroidX 与模板 DSL 开关 | R:- | A:- | S:jvmargs 设 -Xmx8G 与 MaxMetaspaceSize=4G，低内存机器构建需下调；android.useAndroidX 必须为 true
+settings.gradle.kts[FV7T]: F:从 local.properties 读取 Flutter SDK 路径，加载 Flutter Gradle 插件并声明 Android/Kotlin 插件版本 | R:- | A:- | S:flutter.sdk 未设置时 require 直接构建失败；AGP 9.0.1 与 Kotlin 2.3.20 版本由本文件固定，includeBuild 引入 Flutter 工具链
+
+===/<repository>/android/app/===
+build.gradle.kts[FV7T]: F:配置 Android app 模块插件、namespace、SDK 版本、Java17 与 release 构建 | R:- | A:- | S:release 构建暂用 debug 签名配置，正式发布前必须替换；applicationId 仍为 com.example.zodiac 占位，compileSdk/minSdk 取 Flutter 模板默认值
+
+===/<repository>/android/app/src/debug/===
+AndroidManifest.xml[FV5T]: F:debug 构建变体清单，声明 INTERNET 权限 | R:- | A:- | S:INTERNET 权限仅供 Flutter 工具调试期热重载与断点通信，release 不依赖此清单
+
+===/<repository>/android/app/src/main/===
+AndroidManifest.xml[FV8T]: F:主清单定义应用标签/图标、MainActivity 启动项、启动与常规主题及文本处理查询 | R:code:android/app/src/main/kotlin/com/example/zodiac/MainActivity.kt,code:android/app/src/main/res/values/styles.xml | A:- | S:flutterEmbedding 元数据值必须为 2 供插件注册；MainActivity 设 singleTop 与 exported=true，launchMode 单实例避免多实例叠加
+
+===/<repository>/android/app/src/main/kotlin/com/example/zodiac/===
+MainActivity.kt[EG6T]: F:Android 入口 Activity，继承 FlutterActivity 承载 Flutter 引擎 | R:code:android/app/src/main/AndroidManifest.xml | A:MainActivity | S:-
+
+===/<repository>/android/app/src/main/res/drawable-v21/===
+launch_background.xml[FU4T]: F:API21+ 启动屏背景层列表，使用主题背景色 | R:- | A:- | S:drawable-v21 版本用 ?android:colorBackground 而非固定白色，深色模式启动时背景随主题；自定义启动图需替换注释中的 launch_image
+
+===/<repository>/android/app/src/main/res/drawable/===
+launch_background.xml[FU4T]: F:默认启动屏背景层列表，使用固定白色 | R:- | A:- | S:API21+ 由 drawable-v21 版本覆盖；自定义启动图需替换注释中的 launch_image
+
+===/<repository>/android/app/src/main/res/values-night/===
+styles.xml[FU5T]: F:深色模式下的 LaunchTheme 与 NormalTheme 主题定义 | R:- | A:LaunchTheme,NormalTheme | S:values-night 版本父主题为 Theme.Black.NoTitleBar，深色模式系统自动选用；LaunchTheme 背景指向 launch_background 并在首帧后移除
+
+===/<repository>/android/app/src/main/res/values/===
+styles.xml[FU5T]: F:浅色模式下的 LaunchTheme 与 NormalTheme 主题定义 | R:- | A:LaunchTheme,NormalTheme | S:父主题为 Theme.Light.NoTitleBar，深色模式由 values-night 版本覆盖；NormalTheme 用于 Flutter UI 初始化期间的窗口背景
+
+===/<repository>/android/app/src/profile/===
+AndroidManifest.xml[FV4T]: F:profile 构建变体清单，声明 INTERNET 权限 | R:- | A:- | S:INTERNET 权限供 profile 模式性能面板与 DevTools 通信使用
+
+===/<repository>/android/gradle/wrapper/===
+gradle-wrapper.properties[FV6T]: F:声明 Gradle Wrapper 版本 9.1.0-all 及分发包缓存路径 | R:- | A:- | S:distributionUrl 指向 services.gradle.org，首次构建需能访问该地址下载 Gradle 发行版
+
+===/<repository>/ios/===
+.gitignore[FV5T]: F:忽略 iOS/macOS 构建产物、Pods、Generated.xcconfig 与插件注册等生成文件 | R:- | A:- | S:Flutter/Generated.xcconfig 与 Pods 被忽略，CI 需在构建前由 flutter pub get/pod install 重新生成
+
+===/<repository>/ios/Flutter/===
+AppFrameworkInfo.plist[FV5T]: F:定义 Flutter App.framework 的 bundle 标识、可执行名与版本元数据 | R:- | A:- | S:CFBundleIdentifier 固定为 io.flutter.flutter.app，版本字段固定 1.0，随发布版本更新需同步修改
+Debug.xcconfig[FV6T]: F:Debug 构建配置，仅 include Generated.xcconfig | R:- | A:- | S:Generated.xcconfig 由 Flutter 工具生成且被 gitignore，未执行 flutter pub get 前该文件不存在会导致 Xcode 配置失败
+Release.xcconfig[FV6T]: F:Release 构建配置，仅 include Generated.xcconfig | R:- | A:- | S:与 Debug.xcconfig 内容相同，构建差异由 Generated.xcconfig 与 Xcode Build Settings 决定
+
+===/<repository>/ios/Runner.xcodeproj/===
+project.pbxproj[FV8L]: F:Xcode 工程文件，定义 Runner target 的构建阶段、文件引用、签名设置与 Flutter/插件集成 | R:- | A:- | S:被 .metadata 列为 unmanaged_files，flutter migrate 不接管；GeneratedPluginRegistrant.m 必须参与 Sources 编译否则插件不注册
+
+===/<repository>/ios/Runner.xcodeproj/project.xcworkspace/===
+contents.xcworkspacedata[FV3T]: F:Xcode 工作区声明，仅引用工作区自身目录 | R:- | A:- | S:-
+
+===/<repository>/ios/Runner.xcodeproj/project.xcworkspace/xcshareddata/===
+IDEWorkspaceChecks.plist[FG2T]: F:Xcode 工作区检查标记，记录 32 位 Mac 警告已计算 | R:- | A:- | S:-
+WorkspaceSettings.xcsettings[FV2T]: F:关闭 Xcode 工作区 SwiftUI Previews 功能 | R:- | A:- | S:-
+
+===/<repository>/ios/Runner.xcodeproj/xcshareddata/xcschemes/===
+Runner.xcscheme[OV6S]: F:定义 Runner 的 Build/Launch/Profile/Archive 等 Xcode Scheme 动作 | R:- | A:- | S:Build PreAction 调用 $FLUTTER_ROOT 下 xcode_backend.sh prepare 准备 Flutter 框架，FLUTTER_ROOT 未配置时构建失败；Archive 使用 Release 配置
+
+===/<repository>/ios/Runner.xcworkspace/===
+contents.xcworkspacedata[FV3T]: F:iOS Runner.xcworkspace 声明，引用同目录 Runner.xcodeproj | R:- | A:- | S:iOS 构建须用 xcworkspace 而非 xcodeproj，否则插件依赖无法解析
+
+===/<repository>/ios/Runner.xcworkspace/xcshareddata/===
+IDEWorkspaceChecks.plist[FG2T]: F:工作区 32 位 Mac 警告计算标记 | R:- | A:- | S:-
+WorkspaceSettings.xcsettings[FV2T]: F:关闭 xcworkspace 的 SwiftUI Previews 功能 | R:- | A:- | S:-
+
+===/<repository>/ios/Runner/===
+AppDelegate.swift[EG7T]: F:iOS 应用入口代理，继承 FlutterAppDelegate 并注册插件 | R:- | A:AppDelegate | S:实现 FlutterImplicitEngineDelegate，在 didInitializeImplicitFlutterEngine 中调用 GeneratedPluginRegistrant.register 注册插件，遗漏会导致插件不可用
+Info.plist[FV8T]: F:iOS 应用配置清单，声明显示名、bundle、版本、场景清单、启动与主 storyboard、支持方向 | R:code:ios/Runner/Base.lproj/Main.storyboard,code:ios/Runner/Base.lproj/LaunchScreen.storyboard | A:- | S:版本号由 FLUTTER_BUILD_NAME/NUMBER 注入而非硬编码；SceneDelegate 由 PRODUCT_MODULE_NAME 前缀拼接；不支持多场景(UIApplicationSupportsMultipleScenes=false)
+Runner-Bridging-Header.h[FI7T]: F:Swift 与 Objective-C 桥接头，导入 GeneratedPluginRegistrant.h | R:- | A:- | S:必须保留此导入，否则 Swift 侧无法引用插件注册类导致 Flutter 插件加载失败
+SceneDelegate.swift[EG6T]: F:iOS 场景代理，继承 FlutterSceneDelegate | R:code:ios/Runner/Info.plist | A:SceneDelegate | S:类名需与 Info.plist 场景清单的 UISceneDelegateClassName 一致，由 PRODUCT_MODULE_NAME 前缀限定
+
+===/<repository>/ios/Runner/Assets.xcassets/AppIcon.appiconset/===
+Contents.json[FV5S]: F:AppIcon 图标集清单，声明 iPhone/iPad 各尺寸与倍率的图标文件名 | R:- | A:- | S:替换为自定义应用图标时需同时提供清单所列全部尺寸文件，缺图会导致打包校验失败
+
+===/<repository>/ios/Runner/Assets.xcassets/LaunchImage.imageset/===
+Contents.json[FV5T]: F:启动图资源集清单，声明 universal 1x/2x/3x 图片文件 | R:code:ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md | A:- | S:LaunchScreen.storyboard 引用名为 LaunchImage 的资源集，替换图片须保持资源集名称不变
+README.md[SV3T]: F:说明如何用自定义图片替换启动屏资源 | R:- | A:- | S:-
+
+===/<repository>/ios/Runner/Base.lproj/===
+LaunchScreen.storyboard[FU6T]: F:iOS 启动屏界面，居中展示 LaunchImage 并设白色背景 | R:code:ios/Runner/Assets.xcassets/LaunchImage.imageset/Contents.json | A:- | S:作为 Info.plist 的 UILaunchStoryboardName，是 App 启动首帧前系统展示的静态界面，改动会影响启动体验
+Main.storyboard[FU6T]: F:iOS 主界面 storyboard，含 FlutterViewController 根视图 | R:code:ios/Runner/Info.plist | A:- | S:被 Info.plist 的 UIMainStoryboardFile 与 Scene Manifest 引用，是 Flutter 渲染承载视图
+
+===/<repository>/ios/RunnerTests/===
+RunnerTests.swift[TQ2T]: F:iOS 单元测试脚手架，含空示例测试 | R:- | A:- | S:-
+
+===/<repository>/lib/common_ui/===
+common_style.dart[CU6T]: F:提供 commonInput 与 whiteBorderButton 两个白色系通用组件构建函数 | R:- | A:commonInput,whiteBorderButton | S:样式硬编码为白色文字与边框并依赖 ScreenUtil 适配，仅适用于深色/彩色背景页面，浅色背景上不可见
+html_text.dart[CL6T]: F:HtmlText 组件，将 HTML 片段解析为纯文本后以 Text 渲染 | R:- | A:HtmlText | S:使用 package:html 的 parseFragment(...).text 提取文本，会丢弃所有标签与样式仅保留可见文本；package:html 未在 pubspec 显式声明(靠传递依赖)
+
+===/<repository>/lib/common_ui/navigation/===
+navigation_bar_item.dart[AU5T]: F:NavigationBarItem 组件，为 Tab 内容套用从小到大的缩放入场动画 | R:code:lib/common_ui/navigation/navigation_bar_widget.dart | A:NavigationBarItem | S:用 TickerProviderStateMixin 驱动 200ms AnimationController 并在 initState 自动 forward，dispose 需释放 controller
+navigation_bar_widget.dart[AU7T]: F:底部导航栏组件，用 IndexedStack 切换页面并管理选中图标动画 | R:code:lib/common_ui/navigation/navigation_bar_item.dart | A:NavigationBarWidget,onTabChanged | S:构造时 assert 校验 pages/icons/activeIcons/labels 四列表等长，不等长在 debug 下直接断言失败；选中态图标包一层 NavigationBarItem 触发缩放动画
+
+===/<repository>/lib/http/===
+CookieInterceptor.dart[IS8T]: F:Dio 拦截器，请求时附带本地 Cookie、登录响应时保存 Set-Cookie | R:code:lib/http/http_client.dart,code:lib/utils/sp_utils.dart,code:lib/utils/constants.dart | A:CookieInterceptor | S:仅在请求路径包含 user/login 时保存 Cookie 到 SP_COOKIE_LIST；Cookie 以 List 形式写入 header 而非单字符串，登录态完全依赖此持久化 Cookie
+base_rsp_model.dart[DL8T]: F:统一响应模型 BaseRspModel，封装 data/errorCode/errorMsg 并解析 | R:code:lib/http/rsp_interceptor.dart | A:BaseRspModel.fromJson,BaseRspModel.fromRsp,isSuccess | S:isSuccess 仅当 errorCode==0；_parseInt 转换失败回退 -1 代表异常；fromRsp 不解析 data 仅用于拦截器取错误码
+http_client.dart[IA9L]: F:HttpClient 单例网络客户端，封装 Dio 配置、拦截器、增删改查与上传及统一异常映射 | R:code:lib/http/rsp_interceptor.dart,code:lib/http/CookieInterceptor.dart,code:lib/http/base_rsp_model.dart | A:HttpClient.instance,get,postForm,request,upload,setToken | S:baseUrl 固定 wanandroid.com，超时三段均 15 秒；请求带 _token 时需 setToken 注入；converter 非空时直接以响应原始 data 转换，B 端统一 {errorCode,errorMsg,data} 解析由 RspInterceptor 负责；DioException 经 _handleDioException 映射为 ApiException 并按状态码给出中文提示
+rsp_interceptor.dart[IM9T]: F:Dio 响应拦截器，统一处理业务错误码并 Toast 提示、终止异常响应 | R:code:lib/http/base_rsp_model.dart | A:RspInterceptor,passErrorCodes | S:HTTP 非 2xx 或非 Map 响应直接放行交给 Dio；业务错误码 0 放行，-1001/10001 列入 passErrorCodes 由页面自行处理，其余 Toast 后 reject 为 badResponse；解析异常 Toast 并 reject unknown
+
+===/<repository>/lib/===
+main.dart[EA9T]: F:应用入口，初始化绑定并配置 ScreenUtil、Material3 主题、路由与 navigatorKey | R:code:lib/route/routes.dart,code:lib/route/route_utils.dart,code:lib/pages/home/home_page.dart | A:main,MyApp | S:设计稿尺寸固定 375×812 且 minTextAdapt/splitScreenMode 开启；全局 navigatorKey 来自 RouteUtils 以支持无 context 跳转；初始路由为 RoutePath.tab
+
+===/<repository>/lib/pages/auth/===
+login_page.dart[AI8T]: F:登录页，采集账号密码、触发登录、保存用户信息并返回 | R:code:lib/pages/auth/login_vm.dart,code:lib/common_ui/common_style.dart,code:lib/route/route_utils.dart | A:LoginPage | S:登录成功后把 LoginRsp 序列化存入 UESR_INFO_KEY(键名原文拼写)并 pop；失败仅 Toast 不跳转；注册入口 push 到 RegisterPage
+login_vm.dart[DB8T]: F:登录 ViewModel，校验输入并发起 /user/login 表单请求 | R:code:lib/http/http_client.dart,code:lib/repository/login_rsp_data.dart | A:LoginViewModel.login,LoginRequest | S:用户名 trim 后为空或密码为空则 Toast 提示并直接返回 null 不发请求；调用 HttpClient.instance.postForm 并用 LoginRspData.fromJson 作 converter
+register_page.dart[EU6T]: F:注册页，采集账号、密码与确认密码，提交注册并在成功后返回上一页 | R:code:lib/pages/auth/register_vm.dart,code:lib/common_ui/common_style.dart,code:lib/route/route_utils.dart | A:RegisterPage,commonInput,whiteBorderButton | S:ViewModel 由 State 字段持有后交给 ChangeNotifierProvider，页面重建不清空已输入内容；注册成功只执行 pop 返回，不自动登录也不写入用户信息
+register_vm.dart[DB7T]: F:注册 ViewModel，校验三项非空、密码长度与两次一致性后提交 /user/register 表单 | R:code:lib/http/http_client.dart,code:lib/repository/register_rsp_data.dart | A:RegisterViewModel.register,RegisterInfo | S:校验失败、业务错误码非 0 与各类异常一律 Toast 后返回 false，调用方只能靠布尔值判断；密码长度下限 6 位与一致性校验都在本地完成
+
+===/<repository>/lib/pages/home/===
+home_page.dart[EU7M]: F:首页，轮播图与文章列表，支持下拉刷新、上拉加载及收藏图标切换 | R:code:lib/pages/home/home_vm.dart,code:lib/common_ui/html_text.dart,code:lib/route/routes.dart | A:HomePage,_banner,_homeView,_listItemView,decodeHtml | S:点击列表项固定跳 webViewPage 并传参“首页”，不使用文章 link；收藏图标在请求发出前就本地取反，失败也不会回滚；头像使用硬编码外部图片链接
+home_vm.dart[DB8T]: F:首页 ViewModel，拉取轮播和分页文章，提供收藏与取消收藏请求 | R:code:lib/http/http_client.dart,code:lib/repository/home_banner_data.dart,code:lib/repository/home_list_data.dart | A:HomeViewModel.getBanner,getHomeListData,collect,unCollect | S:pageCount 从 1 起，loadMore 为真时先自增再请求，刷新重置为 1；data 为空时清空列表；收藏接口只触发 notifyListeners，不改列表项状态，由页面自行取反；异常未捕获会向上抛
+
+===/<repository>/lib/pages/hot_key/===
+hot_key_page.dart[EU6S]: F:热门页，网格展示搜索热词与常用网站，点击网站跳转 WebView | R:code:lib/pages/hot_key/hot_key_vm.dart,code:lib/pages/web_view_page.dart,code:lib/route/route_utils.dart | A:HotKeyPage,_gridView,_item | S:热词网格的点击回调为空实现，点热词既不跳转也不回填搜索框；常用网站点击把 FriendLinkItem.link 作为 WebViewPage 的 url，标题固定“常用网站”
+hot_key_vm.dart[DB6T]: F:热门页 ViewModel，拉取热词与常用网站两份列表并通知刷新 | R:code:lib/http/http_client.dart,code:lib/repository/hot_key_data.dart,code:lib/repository/hot_key_firend_link_data.dart | A:HotKeyViewModel.getHotKeyList,getHotKeyFriendList | S:两个请求各自 notifyListeners，页面会收到两次刷新；result.data 直接赋值可为 null，页面以 ?? 0 兜底；错误由 RspInterceptor 统一 Toast
+
+===/<repository>/lib/pages/knowledge/===
+knowledge_page.dart[EU6S]: F:体系页，卡片列表展示知识分类树与可见子分类，支持刷新和点击回调 | R:code:lib/pages/knowledge/knowledge_vm.dart,code:lib/repository/knowledge_tree_data.dart | A:KnowledgePage,_KnowledgeTreeCard,_handleItemTap | S:未传 onItemTap 时只打印日志并显示 SnackBar，跳转 SystemArticlePage 的代码已注释未启用；卡片只展示 visibleChildren，子分类按 order 排序后以三个空格拼接
+knowledge_vm.dart[DB5T]: F:体系页 ViewModel，请求 /tree/json 并保存分类树列表 | R:code:lib/http/http_client.dart,code:lib/repository/knowledge_tree_data.dart | A:KnowledgeViewModel.getKnowledgeTree | S:不调用 notifyListeners，页面靠下拉刷新与直接读取字段更新；解析失败时得到空列表而非异常
+
+===/<repository>/lib/pages/personal/===
+personal_page.dart[EU6S]: F:我的页，从本地读取用户信息展示头像昵称，并提供登录入口与设置项占位 | R:code:lib/utils/sp_utils.dart,code:lib/utils/constants.dart,code:lib/repository/login_rsp_data.dart,code:lib/pages/auth/login_page.dart | A:PersonalPage,_loadUserInfo,_header,_settingItem | S:从 UESR_INFO_KEY(原文拼写)读取 LoginRsp，异步返回前以 mounted 守卫；昵称文本始终可点并进入登录页，已登录时亦然；三个设置项回调均为空
+
+===/<repository>/lib/pages/===
+tab_page.dart[EU7T]: F:主 Tab 容器，组装首页、热门、知识、我的四页及底部导航图标与标签 | R:code:lib/common_ui/navigation/navigation_bar_widget.dart,code:lib/pages/home/home_page.dart,code:lib/pages/hot_key/hot_key_page.dart,code:lib/pages/knowledge/knowledge_page.dart,code:lib/pages/personal/personal_page.dart | A:TabPage,initTabData | S:currentIndex 仅作为构造参数传入，切换靠回调 setState 驱动；四组页面、图标与标签列表必须等长，否则导航栏 assert 失败
+web_view_page.dart[EU4T]: F:网页页占位，展示传入标题与返回按钮，点击返回关闭页面 | R:code:lib/route/routes.dart | A:WebViewPage | S:url 参数仅保存未使用，页面未接入 webview 插件；点击“返回”直接 Navigator.pop
+
+===/<repository>/lib/repository/===
+home_banner_data.dart[DD6T]: F:首页轮播响应模型，HomeBannerData 与 BannerData 的手写解析与序列化 | R:code:lib/pages/home/home_vm.dart | A:HomeBannerData.fromJson,BannerData.fromJson,BannerData.toJson | S:fromJson 接受 dynamic，data 数组逐项映射；字段为可空 num/String 且不做类型转换，imagePath 被页面直接交给 Image.network
+home_list_data.dart[DD7M]: F:首页文章列表响应模型，含分页 Data、HomeListItem 与标签 HomeListTag | R:code:lib/pages/home/home_vm.dart,code:lib/pages/home/home_page.dart | A:HomeListData.fromJson,Data.fromJson,HomeListItem.fromJson,HomeListTag.fromJson | S:HomeListItem.collect 为可空 bool，页面收藏时本地取反而非用接口返回值；标题可能含 HTML 实体由 HtmlText 渲染；tags 需逐项转为 HomeListTag
+hot_key_data.dart[DD5T]: F:热词响应模型 HotKeyData 与 HotKeyDataItem 的手写解析与序列化 | R:code:lib/pages/hot_key/hot_key_vm.dart | A:HotKeyData.fromJson,HotKeyDataItem.fromJson | S:示例数据中 link 为空串，而页面热词点击回调为空，因此 link 当前不会被消费
+hot_key_firend_link_data.dart[DD5T]: F:常用网站响应模型 HotKeyFriendLinkData 与 FriendLinkItem 的手写解析 | R:code:lib/pages/hot_key/hot_key_vm.dart,code:lib/pages/hot_key/hot_key_page.dart | A:HotKeyFriendLinkData.fromJson,FriendLinkItem.fromJson | S:文件名 firend 为原文拼写错误；页面只用 link 作为 WebViewPage 的 url、name 作为文字，category、icon、order 不参与渲染
+knowledge_tree_data.dart[DD7M]: F:知识分类树模型，递归节点与可见子节点、排序及名称拼接辅助 | R:code:lib/pages/knowledge/knowledge_page.dart,code:lib/pages/knowledge/knowledge_vm.dart | A:KnowledgeTreeData.fromJson,KnowledgeTreeItem.fromJson,visibleChildren,childrenNameText,isSuccess | S:children 递归复用同一模型；visibleChildren 过滤 visible 为 0 的项并按 order 升序，名称以三个空格拼接；lisense 与 lisenseLink 是服务端原文拼写，解析失败默认 0 或空串
+login_rsp_data.dart[DD7S]: F:登录响应模型，LoginRspData 与用户信息 LoginRsp 的手写解析与容错 | R:code:lib/pages/auth/login_vm.dart,code:lib/pages/personal/personal_page.dart | A:LoginRspData.fromJson,LoginRsp.fromJson,isSuccess,_parseIntList | S:LoginRsp 的 password 与 token 会被完整序列化后写入本地 UESR_INFO_KEY；_parseIntList 丢弃非整数项，_parseInt 解析失败返回 null
+register_rsp_data.dart[DD5S]: F:注册响应模型 RegisterRspData 与 RegisterData 的手写解析与序列化 | R:code:lib/pages/auth/register_vm.dart | A:RegisterRspData.fromJson,RegisterData.fromJson | S:RegisterData 声明了 chapterTops 与 collectIds 却未加入构造与 toJson；注册成功后页面不保存用户信息也不自动登录
+
+===/<repository>/lib/route/===
+route_utils.dart[CG7T]: F:路由工具，提供全局 navigatorKey 与常用无 context 跳转封装 | R:code:lib/route/routes.dart,code:lib/main.dart | A:RouteUtils.navigatorKey,context,navigator,push,pushNamedAndRemoveUntil,pop | S:context 与 navigator getter 对空值做 ! 强转，导航未挂载时直接抛异常；两种 RemoveUntil 都用恒 false 谓词清空整个路由栈
+routes.dart[CG8T]: F:手写路由表，RoutePath 常量与 generateRoute 映射四个具名页面 | R:code:lib/route/route_utils.dart,code:lib/pages/tab_page.dart,code:lib/pages/web_view_page.dart | A:Routes.generateRoute,pageRoute,RoutePath | S:未匹配或未知路由静默回退到 HomePage 而非报错；webViewPage 直接把 arguments 强转为 String，传入非字符串会抛类型转换异常
+
+===/<repository>/lib/utils/===
+constants.dart[CC5T]: F:全局常量，定义用户信息与 Cookie 列表的本地存储键名 | R:code:lib/utils/sp_utils.dart,code:lib/http/CookieInterceptor.dart | A:Constants.UESR_INFO_KEY,Constants.SP_COOKIE_LIST | S:UESR_INFO_KEY 是原文拼写错误，实际键值为 userInfo；Cookie 拦截器以 SP_COOKIE_LIST 保存登录态，改键名会中断登录持久化
+sp_utils.dart[CD8M]: F:本地存储工具类，单例封装 SharedPreferences 与基础类型、对象及对象列表读写 | R:code:lib/utils/constants.dart,code:lib/pages/personal/personal_page.dart | A:SpUtils._sp,saveObject,getObject,saveObjectList,getObjectList,clear | S:_sp 缓存实例；对象读写经 jsonEncode/jsonDecode 并吞掉所有异常返回 false、null 或空列表；getObject 要求解码为 Map，getObjectList 要求 List，类型不符静默返回空值
+string_utils.dart[CG5T]: F:字符串工具，提供截断、空判断与列表取首值 | R:- | A:StringUtils.limitString,isEmpty,isEmptyByTEditController,takeStrForList | S:limitString 的判空条件写成 content 为 null 且 isEmpty 为真，两者不可能同时成立，空串会原样返回；索引越界返回空串
+
+===/<repository>/test/===
+widget_test.dart[TQ3T]: F:Flutter 模板默认计数器冒烟测试，校验点击后数字自增 | R:code:lib/main.dart | A:testWidgets,expect | S:仍是未改造的模板测试，断言的计数器界面在 MyApp 中不存在，运行必然失败
+
+===/<repository>/web/===
+index.html[EV4T]: F:Web 构建入口页面，配置 base href、元信息与 flutter_bootstrap.js 加载 | R:code:web/manifest.json | A:flutter_bootstrap.js | S:base href 是占位符，子路径部署须传 flutter build --base-href，否则资源 404
+manifest.json[FC4T]: F:Web PWA 清单，声明名称、主题色、竖屏方向与四档图标 | R:code:web/index.html | A:- | S:index.html 以 link rel=manifest 引用本文件；替换图标须同时提供普通与 maskable 的 192、512 四张，否则安装到桌面时缺图
