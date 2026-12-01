@@ -1,0 +1,37 @@
+/// 应用级常量集中管理，避免魔法数字散落在业务代码中。
+class AppConstants {
+  const AppConstants._();
+
+  static const String appName = '运维任务';
+  static const String appVersion = '1.0.0';
+
+  /// 本地数据库文件名。
+  static const String databaseName = 'zodiac_ops.db';
+
+  /// 数据库版本号。新增迁移脚本时必须同步递增。
+  static const int databaseVersion = 1;
+
+  /// 列表分页大小。
+  static const int pageSize = 20;
+
+  /// 周期任务向前滚动创建执行记录的时间窗口（天）。
+  static const int instanceHorizonDays = 30;
+
+  /// 单次滚动最多创建的执行记录数，防止异常规则造成死循环。
+  static const int maxInstancesPerRoll = 8;
+
+  /// 同时注册的系统通知上限。iOS 待调度通知上限为 64，这里预留余量。
+  static const int maxScheduledNotifications = 40;
+
+  /// AI 单轮对话中工具调用的最大轮数，避免模型无限循环。
+  static const int maxToolRounds = 4;
+
+  /// 任务描述的最大长度。
+  static const int maxDescriptionLength = 2000;
+
+  /// 任务标题的最大长度。
+  static const int maxTitleLength = 100;
+
+  /// 全局统一的动画时长。
+  static const Duration animationDuration = Duration(milliseconds: 200);
+}

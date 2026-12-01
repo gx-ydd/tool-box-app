@@ -1,0 +1,428 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+
+import '../../../core/exceptions/app_exception.dart';
+import '../../../core/utils/logger_utils.dart';
+import '../data/models/ai_config.dart';
+
+/// 模型返回的工具调用。
+class LlmToolCall {
+  const LlmToolCall({
+    required this.id,
+    required this.name,
+    required this.arguments,
+  });
+
+  final String id;
+  final String name;
+
+  /// 原始 JSON 字符串参数。
+  final String arguments;
+}
+
+/// 一次模型调用的结果。
+class LlmResponse {
+  const LlmResponse({
+    this.content = '',
+    this.toolCalls = const <LlmToolCall>[],
+    this.finishReason,
+  });
+
+  final String content;
+  final List<LlmToolCall> toolCalls;
+  final String? finishReason;
+
+  bool get hasToolCalls => toolCalls.isNotEmpty;
+}
+
+/// OpenAI 兼容接口客户端。
+///
+/// 支持 `/v1/chat/completions` 与 `/v1/models`（自动补全 `/v1`），
+/// 同时支持流式（SSE）与非流式请求，并在流式过程中累积工具调用参数。
+class OpenAiClient {
+  OpenAiClient({Dio? dio}) : _dio = dio ?? Dio();
+
+  final Dio _dio;
+
+  /// 归一化 Chat Completions 端点，避免重复拼接 `/v1`。
+  static Uri resolveChatEndpoint(String baseUrl) {
+    final normalized = _normalize(baseUrl);
+    if (normalized.endsWith('/chat/completions')) return Uri.parse(normalized);
+    if (normalized.endsWith('/v1')) {
+      return Uri.parse('$normalized/chat/completions');
+    }
+    return Uri.parse('$normalized/v1/chat/completions');
+  }
+
+  /// 归一化模型列表端点。
+  static Uri resolveModelsEndpoint(String baseUrl) {
+    final normalized = _normalize(baseUrl);
+    if (normalized.endsWith('/models')) return Uri.parse(normalized);
+    if (normalized.endsWith('/v1')) return Uri.parse('$normalized/models');
+    return Uri.parse('$normalized/v1/models');
+  }
+
+  static String _normalize(String baseUrl) {
+    var url = baseUrl.trim();
+    while (url.endsWith('/')) {
+      url = url.substring(0, url.length - 1);
+    }
+    return url;
+  }
+
+  /// 发起一次对话补全请求。
+  ///
+  /// [onDelta] 仅在流式模式下被调用，用于增量渲染。
+  Future<LlmResponse> complete({
+    required AiConfig config,
+    required String apiKey,
+    required List<Map<String, dynamic>> messages,
+    List<Map<String, dynamic>>? tools,
+    bool? stream,
+    void Function(String delta)? onDelta,
+    CancelToken? cancelToken,
+  }) async {
+    final useStream = stream ?? config.streamEnabled;
+    final body = <String, dynamic>{
+      'model': config.model,
+      'messages': messages,
+      'temperature': config.temperature,
+      'max_tokens': config.maxTokens,
+      if (useStream) 'stream': true,
+      if (tools != null && tools.isNotEmpty) 'tools': tools,
+      if (tools != null && tools.isNotEmpty) 'tool_choice': 'auto',
+    };
+
+    final timeout = Duration(seconds: config.timeoutSeconds);
+    final options = Options(
+      responseType: useStream ? ResponseType.stream : ResponseType.json,
+      headers: <String, String>{
+        'Authorization': 'Bearer $apiKey',
+        'Content-Type': 'application/json',
+        'Accept': useStream ? 'text/event-stream' : 'application/json',
+      },
+      sendTimeout: timeout,
+      receiveTimeout: timeout,
+    );
+
+    LoggerUtils.d(
+      'AI 请求：${resolveChatEndpoint(config.baseUrl)} model=${config.model} '
+      'stream=$useStream tools=${tools?.length ?? 0} key=${LoggerUtils.maskSecret(apiKey)}',
+    );
+
+    try {
+      final response = await _dio.postUri(
+        resolveChatEndpoint(config.baseUrl),
+        data: body,
+        options: options,
+        cancelToken: cancelToken,
+      );
+      if (useStream) {
+        return await _parseStream(response, onDelta);
+      }
+      return _parseJson(response.data);
+    } on DioException catch (error) {
+      throw mapDioException(error);
+    } on AppException {
+      rethrow;
+    } catch (error, stackTrace) {
+      LoggerUtils.e('AI 请求异常', error: error, stackTrace: stackTrace);
+      throw const AppException(AppErrorType.unknown, 'AI 请求失败，请稍后重试');
+    }
+  }
+
+  /// 获取服务支持的模型列表（部分兼容服务不实现该接口）。
+  Future<List<String>> listModels({
+    required AiConfig config,
+    required String apiKey,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final response = await _dio.getUri(
+        resolveModelsEndpoint(config.baseUrl),
+        options: Options(
+          headers: <String, String>{'Authorization': 'Bearer $apiKey'},
+          receiveTimeout: Duration(seconds: config.timeoutSeconds),
+        ),
+        cancelToken: cancelToken,
+      );
+      final data = response.data;
+      final list = data is Map<String, dynamic> ? data['data'] : null;
+      if (list is! List) return const <String>[];
+      final models =
+          list
+              .whereType<Map<String, dynamic>>()
+              .map((item) => item['id'])
+              .whereType<String>()
+              .toList()
+            ..sort();
+      return models;
+    } on DioException catch (error) {
+      throw mapDioException(error);
+    }
+  }
+
+  /// 测试连接：发起一次极短的对话请求，验证地址、密钥与模型可用性。
+  Future<String> testConnection({
+    required AiConfig config,
+    required String apiKey,
+    CancelToken? cancelToken,
+  }) async {
+    final response = await complete(
+      config: config.copyWith(maxTokens: 16, streamEnabled: false),
+      apiKey: apiKey,
+      messages: const <Map<String, dynamic>>[
+        <String, dynamic>{'role': 'user', 'content': 'ping'},
+      ],
+      stream: false,
+      cancelToken: cancelToken,
+    );
+    final reply = response.content.trim();
+    return reply.isEmpty ? '连接成功' : reply;
+  }
+
+  LlmResponse _parseJson(dynamic data) {
+    final Map<String, dynamic> map;
+    if (data is Map<String, dynamic>) {
+      map = data;
+    } else if (data is String) {
+      map = jsonDecode(data) as Map<String, dynamic>;
+    } else {
+      throw const AppException(AppErrorType.server, 'AI 服务返回了无法识别的数据');
+    }
+
+    final error = map['error'];
+    if (error != null) {
+      throw AppException(
+        AppErrorType.server,
+        _errorMessage(error) ?? 'AI 服务返回错误',
+      );
+    }
+
+    final choices = map['choices'];
+    if (choices is! List || choices.isEmpty) {
+      throw const AppException(AppErrorType.server, 'AI 服务未返回有效回复');
+    }
+    final choice = choices.first as Map<String, dynamic>;
+    final message = choice['message'] as Map<String, dynamic>?;
+    final content = (message?['content'] as String?) ?? '';
+    final rawToolCalls = message?['tool_calls'];
+    final toolCalls = <LlmToolCall>[];
+    if (rawToolCalls is List) {
+      for (final item in rawToolCalls) {
+        if (item is! Map<String, dynamic>) continue;
+        final function = item['function'] as Map<String, dynamic>?;
+        final name = function?['name'] as String?;
+        if (name == null || name.isEmpty) continue;
+        toolCalls.add(
+          LlmToolCall(
+            id: (item['id'] as String?) ?? 'call_${toolCalls.length}',
+            name: name,
+            arguments: (function?['arguments'] as String?) ?? '{}',
+          ),
+        );
+      }
+    }
+
+    return LlmResponse(
+      content: content,
+      toolCalls: toolCalls,
+      finishReason: choice['finish_reason'] as String?,
+    );
+  }
+
+  Future<LlmResponse> _parseStream(
+    Response<dynamic> response,
+    void Function(String delta)? onDelta,
+  ) async {
+    final body = response.data;
+    if (body is! ResponseBody) {
+      throw const AppException(AppErrorType.server, 'AI 服务未返回数据流');
+    }
+
+    final buffer = StringBuffer();
+    final accumulators = <int, _ToolCallAccumulator>{};
+    String? finishReason;
+
+    final lines = utf8.decoder
+        .bind(body.stream)
+        .transform(const LineSplitter());
+
+    await for (final line in lines) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty || !trimmed.startsWith('data:')) continue;
+      final payload = trimmed.substring(5).trim();
+      if (payload.isEmpty) continue;
+      if (payload == '[DONE]') break;
+
+      final Map<String, dynamic> json;
+      try {
+        json = jsonDecode(payload) as Map<String, dynamic>;
+      } on FormatException {
+        continue;
+      }
+
+      final error = json['error'];
+      if (error != null) {
+        throw AppException(
+          AppErrorType.server,
+          _errorMessage(error) ?? 'AI 服务返回错误',
+        );
+      }
+
+      final choices = json['choices'];
+      if (choices is! List || choices.isEmpty) continue;
+      final choice = choices.first as Map<String, dynamic>;
+      if (choice['finish_reason'] is String) {
+        finishReason = choice['finish_reason'] as String;
+      }
+
+      final delta = choice['delta'] as Map<String, dynamic>?;
+      if (delta == null) continue;
+
+      final content = delta['content'];
+      if (content is String && content.isNotEmpty) {
+        buffer.write(content);
+        onDelta?.call(content);
+      }
+
+      final toolCalls = delta['tool_calls'];
+      if (toolCalls is List) {
+        for (final item in toolCalls) {
+          if (item is! Map<String, dynamic>) continue;
+          final index = (item['index'] as num?)?.toInt() ?? 0;
+          final accumulator = accumulators.putIfAbsent(
+            index,
+            () => _ToolCallAccumulator(id: 'call_$index'),
+          );
+          accumulator.absorb(item);
+        }
+      }
+    }
+
+    return LlmResponse(
+      content: buffer.toString(),
+      toolCalls: accumulators.values
+          .where((item) => item.name.isNotEmpty)
+          .map((item) => item.toToolCall())
+          .toList(growable: false),
+      finishReason: finishReason,
+    );
+  }
+
+  String? _errorMessage(Object? error) {
+    if (error is String) return error;
+    if (error is Map) {
+      final message = error['message'];
+      if (message is String && message.isNotEmpty) return message;
+    }
+    return null;
+  }
+
+  /// 将 Dio 异常转换为统一的业务异常，并完成敏感信息脱敏。
+  AppException mapDioException(DioException error) {
+    if (error.type == DioExceptionType.cancel) {
+      return const AppException(AppErrorType.cancelled, '已停止生成');
+    }
+
+    final status = error.response?.statusCode;
+    final data = error.response?.data;
+    final serverMessage = data is Map
+        ? _errorMessage(data['error']) ?? _errorMessage(data['message'])
+        : null;
+    final detail = serverMessage == null
+        ? null
+        : LoggerUtils.redact(serverMessage);
+
+    if (status == 401 || status == 403) {
+      return AppException(
+        AppErrorType.unauthorized,
+        'API Key 无效或没有访问权限，请检查配置',
+        detail: detail,
+      );
+    }
+    if (status == 402) {
+      return AppException(
+        AppErrorType.insufficientQuota,
+        '账户余额不足，请充值后重试',
+        detail: detail,
+      );
+    }
+    if (status == 429) {
+      return AppException(
+        AppErrorType.rateLimited,
+        '请求过于频繁或额度受限，请稍后再试',
+        detail: detail,
+      );
+    }
+    if (status == 404) {
+      return AppException(
+        AppErrorType.server,
+        '接口地址或模型不存在，请检查 Base URL 与模型名称',
+        detail: detail,
+      );
+    }
+    if (status != null && status >= 500) {
+      return AppException(
+        AppErrorType.server,
+        'AI 服务暂时不可用（$status），请稍后重试',
+        detail: detail,
+      );
+    }
+    if (status != null) {
+      return AppException(
+        AppErrorType.server,
+        serverMessage == null ? 'AI 请求失败（$status）' : 'AI 请求失败：$serverMessage',
+        detail: detail,
+      );
+    }
+
+    switch (error.type) {
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.sendTimeout:
+      case DioExceptionType.receiveTimeout:
+        return const AppException(AppErrorType.timeout, 'AI 请求超时，请检查网络或调大超时时间');
+      case DioExceptionType.connectionError:
+      case DioExceptionType.badCertificate:
+      case DioExceptionType.badResponse:
+        return const AppException(
+          AppErrorType.network,
+          '无法连接到 AI 服务，请检查网络与 Base URL',
+        );
+      case DioExceptionType.cancel:
+        return const AppException(AppErrorType.cancelled, '已停止生成');
+      default:
+        return const AppException(AppErrorType.unknown, 'AI 请求失败，请稍后重试');
+    }
+  }
+}
+
+/// 流式工具调用参数累积器。
+class _ToolCallAccumulator {
+  _ToolCallAccumulator({required this.id});
+
+  String id;
+  String name = '';
+  final StringBuffer arguments = StringBuffer();
+
+  void absorb(Map<String, dynamic> item) {
+    final callId = item['id'];
+    if (callId is String && callId.isNotEmpty) id = callId;
+    final function = item['function'];
+    if (function is! Map<String, dynamic>) return;
+    final functionName = function['name'];
+    if (functionName is String && functionName.isNotEmpty) {
+      name = functionName;
+    }
+    final rawArguments = function['arguments'];
+    if (rawArguments is String && rawArguments.isNotEmpty) {
+      arguments.write(rawArguments);
+    }
+  }
+
+  LlmToolCall toToolCall() {
+    final raw = arguments.toString();
+    return LlmToolCall(id: id, name: name, arguments: raw.isEmpty ? '{}' : raw);
+  }
+}

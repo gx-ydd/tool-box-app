@@ -1,7 +1,7 @@
 # AGENTS.md
 
 > 本文件定义本项目的 AI 协作与工程规范。
-> **注意**：第 2、3 章描述的是推荐架构，与本项目**当前实际实现存在差异**，落地前请先阅读文末「附录 A：项目现状对照」。
+> **注意**：第 2、3 章为通用推荐架构；V1.0 重构后项目已基本对齐，细节以文末「附录 A：项目现状对照」为准。
 
 ## 1. 基本原则
 
@@ -249,29 +249,30 @@ chore: 工程维护
 
 ## 附录 A：项目现状对照
 
-> 第 2、3 章为**推荐架构**。下表为本项目 `zodiac` 的真实实现。**在项目完成架构迁移前，新增/修改代码一律以「实际实现」列为准**，避免误用未落地的技术导致编译失败或行为异常。
+> 本项目已于 V1.0 完成整体重构，从 wanandroid 第三方客户端转为「本地优先的运维任务管理 App」。
+> 下表为**当前真实实现**，新增/修改代码必须以此为准。
 
-| 维度 | 规范推荐 | 项目实际实现 | 落地状态 |
-| --- | --- | --- | --- |
-| 状态管理 | Riverpod | `provider` + `ChangeNotifier`（页面用 `ChangeNotifierProvider` + `Consumer`） | ⚠️ 不一致，以 provider 为准 |
-| 路由管理 | go_router | 手写 `Routes.generateRoute` + `RoutePath` 常量 + `RouteUtils`（全局 navigatorKey） | ⚠️ 不一致，以手写路由为准 |
-| 数据模型 | Freezed / json_serializable | 手写 `fromJson` / `toJson`（`lib/repository/`） | ⚠️ 不一致，以手写模型为准 |
-| 目录结构 | Feature First（`features/` + `core/` + `shared/`） | `pages/` + `http/` + `repository/` + `route/` + `utils/` + `common_ui/` | ⚠️ 不一致，以现有目录为准 |
-| 网络请求 | Dio | Dio，封装为 `HttpClient.instance` 单例 + 拦截器（`RspInterceptor` / `CookieInterceptor`） | ✅ 一致 |
-| 本地存储 | shared_preferences | `SpUtils`（shared_preferences 封装） | ✅ 一致 |
-| 安全存储 | flutter_secure_storage | 已引入依赖，当前未实际使用 | ➖ 已声明未使用 |
-| 国际化 | flutter_localizations / intl | 已开启 `generate: true`，尚无 `l10n` 资源 | ➖ 未启用业务 |
-| 代码检查 | flutter_lints | `analysis_options.yaml` 启用 `flutter_lints/flutter.yaml` | ✅ 一致 |
-| 测试框架 | flutter_test | `test/widget_test.dart`（脚手架默认） | ✅ 一致 |
-| 屏幕适配 | 规范未提及 | `flutter_screenutil`，设计稿 375×812，尺寸用 `.w/.h/.r/.sp` | ➕ 项目特有约定 |
-| 后端地址 | 规范未提及 | `https://wanandroid.com`（`lib/http/http_client.dart` 的 `baseUrl`） | ➕ 项目特有 |
+| 维度 | 实际实现 | 说明 |
+| --- | --- | --- |
+| 状态管理 | `flutter_riverpod` 3.x，统一 `Notifier` + 不可变状态类 | 不使用 `StateProvider`/`ChangeNotifierProvider` |
+| 路由 | `go_router` 18.x，`StatefulShellRoute.indexedStack` 三 Tab | 路径常量在 `app/router/route_path.dart` |
+| 数据库 | `sqflite`，`AppDatabase` 统一建表/迁移/外键 | 表结构见 `DATABASE.md` |
+| 数据模型 | 手写 `toMap` / `fromMap` | 不使用 freezed / json_serializable |
+| 网络 | `dio`，仅用于 AI 接口 | 无旧版 `HttpClient` 单例 |
+| 配置存储 | `shared_preferences`（`StorageService`） | 非敏感配置 |
+| 安全存储 | `flutter_secure_storage`（`SecureStorageService`） | 仅保存 AI API Key |
+| 通知 | `flutter_local_notifications` + `timezone` | 见 `NOTIFICATION.md` |
+| 国际化 | `flutter_localizations` + 中文文案常量 `AppStrings` | 未启用 gen-l10n（原因见 README） |
+| 后端 | 无 | 本地优先，无账号体系 |
+| 平台 | Android / iOS | 已删除 web 目录 |
 
-**其他已声明但未使用的依赖**：`go_router`、`flutter_riverpod`、`pretty_dio_logger`、`freezed`、`freezed_annotation`、`json_annotation`、`json_serializable`、`build_runner`。在明确迁移前，不要假设这些库已在使用。
+**依赖红线**：不要引入 `provider`、旧版路由/网络封装、`fluttertoast`、`get_it` 等与现有架构重复或冲突的库；新增依赖需说明理由。
 
-**已知技术债**（详见 README「已知问题」）：
-- `fluttertoast`、`html_unescape` 位于 `dev_dependencies` 但运行时代码直接使用；`html` 包未显式声明（靠传递依赖）。
-- `pages/knowledge/detail/knowledge_detail_tab_page.dart` 为空文件；`web_view_page.dart` 的 `url` 未真正加载网页。
-- 仓库尚未初始化 Git。
+**目录约定**：`lib/app`（应用装配）、`lib/core`（基础设施，禁止依赖业务模块）、`lib/features/<模块>/{data,domain,presentation}`。
+
+**质量门禁**：提交前必须 `dart format .`、`flutter analyze`（0 error/warning）、`flutter test` 全部通过。
+
+**已知环境限制**：当前开发环境无法完成 `flutter build apk` / `flutter build ios`（Flutter SDK 缓存写入受限、maven 网络超时、Xcode 不完整），构建验证需在完整环境中执行。
 
 <!-- aoci:begin -->
 ## AOCI 仓库认知

@@ -1,0 +1,57 @@
+/// 统一的应用错误模型。
+///
+/// 所有对外抛出的异常都应转换为 [AppException]，由 UI 层展示 [message]，
+/// [detail] 仅用于日志排查且必须已完成脱敏。
+enum AppErrorType {
+  /// 用户输入校验失败。
+  validation,
+
+  /// 本地数据库操作失败。
+  database,
+
+  /// 网络不可用或请求失败。
+  network,
+
+  /// 请求超时。
+  timeout,
+
+  /// 鉴权失败（如 API Key 无效）。
+  unauthorized,
+
+  /// 触发限流。
+  rateLimited,
+
+  /// 余额不足或额度耗尽。
+  insufficientQuota,
+
+  /// 服务端异常。
+  server,
+
+  /// 用户主动取消。
+  cancelled,
+
+  /// 未归类的异常。
+  unknown,
+}
+
+class AppException implements Exception {
+  const AppException(this.type, this.message, {this.detail});
+
+  final AppErrorType type;
+
+  /// 面向用户的可读提示，禁止包含堆栈或敏感信息。
+  final String message;
+
+  /// 内部排查信息，写日志前需脱敏。
+  final String? detail;
+
+  bool get isRetryable =>
+      type == AppErrorType.network ||
+      type == AppErrorType.timeout ||
+      type == AppErrorType.server ||
+      type == AppErrorType.rateLimited;
+
+  @override
+  String toString() =>
+      'AppException(${type.name}): $message${detail == null ? '' : ' | $detail'}';
+}

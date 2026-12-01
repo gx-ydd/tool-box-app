@@ -1,0 +1,275 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../../app/providers/app_providers.dart';
+import '../../../../app/router/route_path.dart';
+import '../../../../app/theme/app_theme.dart';
+import '../../../../core/constants/app_constants.dart';
+import '../../../../core/constants/app_strings.dart';
+import '../../../../core/services/notification_service.dart';
+import '../../../../core/utils/platform_utils.dart';
+import '../../../../core/widgets/app_dialogs.dart';
+import '../providers/settings_providers.dart';
+
+/// 本地数据统计。
+final FutureProvider<({int total, int active, int pending})> dataStatsProvider =
+    FutureProvider<({int total, int active, int pending})>((ref) async {
+      final repository = ref.watch(taskRepositoryProvider);
+      final total = await repository.countAll();
+      final active = (await repository.activeDefinitions()).length;
+      final stats = await repository.stats();
+      return (total: total, active: active, pending: stats.pendingToday);
+    });
+
+/// 设置页：主题、通知权限、AI 配置与数据概览。
+class SettingsPage extends ConsumerWidget {
+  const SettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final themeMode = ref.watch(themeModeProvider);
+    final notificationStatus = ref.watch(notificationStatusProvider);
+    final config = ref.watch(aiConfigRepositoryProvider).load();
+
+    return Scaffold(
+      appBar: AppBar(title: const Text(AppStrings.settings)),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.sm,
+          AppSpacing.lg,
+          AppSpacing.xl,
+        ),
+        children: <Widget>[
+          const _SectionLabel(AppStrings.appearance),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    AppStrings.themeMode,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  SegmentedButton<ThemeMode>(
+                    segments: const <ButtonSegment<ThemeMode>>[
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.system,
+                        label: Text(AppStrings.themeSystem),
+                      ),
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.light,
+                        label: Text(AppStrings.themeLight),
+                      ),
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.dark,
+                        label: Text(AppStrings.themeDark),
+                      ),
+                    ],
+                    selected: <ThemeMode>{themeMode},
+                    showSelectedIcon: false,
+                    onSelectionChanged: (selection) => ref
+                        .read(themeModeProvider.notifier)
+                        .setMode(selection.first),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          const _SectionLabel(AppStrings.notificationSettings),
+          Card(
+            child: Column(
+              children: <Widget>[
+                ListTile(
+                  leading: Icon(
+                    notificationStatus.value?.granted ?? false
+                        ? Icons.notifications_active_outlined
+                        : Icons.notifications_off_outlined,
+                  ),
+                  title: const Text(AppStrings.notificationPermission),
+                  subtitle: Text(_permissionText(notificationStatus.value)),
+                  trailing: TextButton(
+                    onPressed: () async {
+                      final service = ref.read(notificationServiceProvider);
+                      final granted = await service.requestPermission();
+                      ref.invalidate(notificationStatusProvider);
+                      if (!context.mounted) return;
+                      if (!granted) {
+                        await service.requestExactAlarmPermission();
+                      }
+                      if (!context.mounted) return;
+                      showAppSnack(
+                        context,
+                        granted ? '通知权限已开启' : '未获得通知权限，请到系统设置中手动开启',
+                        isError: !granted,
+                      );
+                    },
+                    child: const Text('申请'),
+                  ),
+                ),
+                if (PlatformUtils.isAndroid)
+                  ListTile(
+                    leading: const Icon(Icons.alarm_on_outlined),
+                    title: const Text('精确闹钟'),
+                    subtitle: Text(
+                      (notificationStatus.value?.exactAlarmAllowed ?? false)
+                          ? '已允许精确提醒'
+                          : AppStrings.exactAlarmDenied,
+                    ),
+                    trailing: TextButton(
+                      onPressed: () async {
+                        await ref
+                            .read(notificationServiceProvider)
+                            .requestExactAlarmPermission();
+                        ref.invalidate(notificationStatusProvider);
+                      },
+                      child: const Text('去设置'),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          const _SectionLabel(AppStrings.aiService),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.smart_toy_outlined),
+              title: const Text(AppStrings.aiSettingsTitle),
+              subtitle: Text(
+                config.isConfigured
+                    ? '${config.name} · ${config.model}'
+                    : AppStrings.assistantNotConfigured,
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.push(RoutePath.aiSettings),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          const _SectionLabel(AppStrings.dataStats),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.lg,
+                vertical: AppSpacing.md,
+              ),
+              child: Consumer(
+                builder: (context, ref, child) {
+                  final stats = ref.watch(dataStatsProvider);
+                  final value = stats.value;
+                  return Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _StatColumn(
+                          label: AppStrings.totalTasks,
+                          value: value == null ? '-' : '${value.total}',
+                        ),
+                      ),
+                      Expanded(
+                        child: _StatColumn(
+                          label: AppStrings.activeTasks,
+                          value: value == null ? '-' : '${value.active}',
+                        ),
+                      ),
+                      Expanded(
+                        child: _StatColumn(
+                          label: AppStrings.todayPending,
+                          value: value == null ? '-' : '${value.pending}',
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          const _SectionLabel(AppStrings.about),
+          Card(
+            child: Column(
+              children: <Widget>[
+                const ListTile(
+                  leading: Icon(Icons.info_outline_rounded),
+                  title: Text(AppStrings.appName),
+                  subtitle: Text(AppStrings.appSlogan),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.tag_rounded),
+                  title: const Text(AppStrings.version),
+                  trailing: const Text(AppConstants.appVersion),
+                ),
+                const ListTile(
+                  leading: Icon(Icons.lock_outline_rounded),
+                  title: Text('数据存储'),
+                  subtitle: Text('任务与聊天记录保存在本机 SQLite，API Key 保存在系统安全存储'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _permissionText(NotificationPermissionStatus? status) {
+    if (status == null) return '正在检查…';
+    if (!status.platformSupported) return '当前平台不支持本地通知';
+    if (!status.granted) return AppStrings.notificationNotGranted;
+    if (!status.exactAlarmAllowed) {
+      return '${AppStrings.notificationGranted}，${AppStrings.exactAlarmDenied}';
+    }
+    return AppStrings.notificationGranted;
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: AppSpacing.sm),
+      child: Text(
+        text,
+        style: theme.textTheme.labelLarge?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+class _StatColumn extends StatelessWidget {
+  const _StatColumn({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      children: <Widget>[
+        Text(
+          value,
+          style: theme.textTheme.titleLarge?.copyWith(
+            color: theme.colorScheme.primary,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}

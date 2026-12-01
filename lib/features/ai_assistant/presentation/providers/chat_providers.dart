@@ -1,0 +1,450 @@
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../../app/providers/app_providers.dart';
+import '../../../../core/constants/app_strings.dart';
+import '../../../../core/constants/storage_keys.dart';
+import '../../../../core/exceptions/app_exception.dart';
+import '../../../../core/utils/date_time_utils.dart';
+import '../../../../core/utils/id_utils.dart';
+import '../../../../core/utils/logger_utils.dart';
+import '../../data/dao/chat_dao.dart';
+import '../../data/models/chat_message.dart';
+import '../../data/models/chat_session.dart';
+import '../../domain/ai_prompts.dart';
+import '../../domain/ai_tool_registry.dart';
+
+/// AI 助手页面状态。
+class ChatState {
+  const ChatState({
+    this.messages = const <ChatMessage>[],
+    this.sessions = const <ChatSession>[],
+    this.sessionId,
+    this.isGenerating = false,
+    this.errorMessage,
+    this.activeTool,
+    this.streamingMessageId,
+    this.configured = false,
+    this.privacyAccepted = true,
+    this.isLoading = true,
+  });
+
+  final List<ChatMessage> messages;
+  final List<ChatSession> sessions;
+  final String? sessionId;
+  final bool isGenerating;
+  final String? errorMessage;
+
+  /// 当前正在执行的本地工具（用于展示"正在查询本地任务"）。
+  final String? activeTool;
+  final String? streamingMessageId;
+  final bool configured;
+  final bool privacyAccepted;
+  final bool isLoading;
+
+  bool get isEmpty => messages.isEmpty;
+
+  ChatState copyWith({
+    List<ChatMessage>? messages,
+    List<ChatSession>? sessions,
+    String? Function()? sessionId,
+    bool? isGenerating,
+    String? Function()? errorMessage,
+    String? Function()? activeTool,
+    String? Function()? streamingMessageId,
+    bool? configured,
+    bool? privacyAccepted,
+    bool? isLoading,
+  }) {
+    return ChatState(
+      messages: messages ?? this.messages,
+      sessions: sessions ?? this.sessions,
+      sessionId: sessionId != null ? sessionId() : this.sessionId,
+      isGenerating: isGenerating ?? this.isGenerating,
+      errorMessage: errorMessage != null ? errorMessage() : this.errorMessage,
+      activeTool: activeTool != null ? activeTool() : this.activeTool,
+      streamingMessageId: streamingMessageId != null
+          ? streamingMessageId()
+          : this.streamingMessageId,
+      configured: configured ?? this.configured,
+      privacyAccepted: privacyAccepted ?? this.privacyAccepted,
+      isLoading: isLoading ?? this.isLoading,
+    );
+  }
+}
+
+/// AI 对话状态管理：负责会话、消息、流式输出与工具调用提示。
+class ChatNotifier extends Notifier<ChatState> {
+  CancelToken? _cancelToken;
+
+  @override
+  ChatState build() {
+    ref.onDispose(() {
+      _cancelToken?.cancel();
+    });
+    Future<void>.microtask(initialize);
+    return const ChatState();
+  }
+
+  Future<void> initialize() async {
+    final configRepository = ref.read(aiConfigRepositoryProvider);
+    final configured = await configRepository.isReady();
+    final storage = ref.read(storageServiceProvider);
+    final privacyAccepted =
+        storage.getBool(StorageKeys.aiPrivacyAccepted) ?? false;
+
+    List<ChatSession> sessions = const <ChatSession>[];
+    List<ChatMessage> messages = const <ChatMessage>[];
+    try {
+      final dao = ref.read(chatDaoProvider);
+      sessions = await dao.listSessions();
+      if (sessions.isNotEmpty) {
+        messages = await dao.listMessages(sessions.first.id);
+      }
+    } on Object catch (error, stackTrace) {
+      LoggerUtils.e('加载会话失败', error: error, stackTrace: stackTrace);
+    }
+
+    if (!ref.mounted) return;
+    state = state.copyWith(
+      configured: configured,
+      privacyAccepted: privacyAccepted,
+      sessions: sessions,
+      sessionId: () => sessions.isEmpty ? null : sessions.first.id,
+      messages: messages,
+      isLoading: false,
+    );
+  }
+
+  /// 从设置页返回后刷新配置状态。
+  Future<void> refreshConfiguration() async {
+    final configured = await ref.read(aiConfigRepositoryProvider).isReady();
+    if (!ref.mounted) return;
+    state = state.copyWith(configured: configured);
+  }
+
+  Future<void> acceptPrivacy() async {
+    await ref
+        .read(storageServiceProvider)
+        .setBool(StorageKeys.aiPrivacyAccepted, true);
+    if (!ref.mounted) return;
+    state = state.copyWith(privacyAccepted: true);
+  }
+
+  // -------------------------------------------------------------- 会话管理
+
+  Future<void> newSession() async {
+    if (state.isGenerating) stop();
+    state = state.copyWith(
+      sessionId: () => null,
+      messages: const <ChatMessage>[],
+      errorMessage: () => null,
+      activeTool: () => null,
+    );
+  }
+
+  Future<void> openSession(String id) async {
+    if (state.isGenerating) stop();
+    try {
+      final dao = ref.read(chatDaoProvider);
+      final messages = await dao.listMessages(id);
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        sessionId: () => id,
+        messages: messages,
+        errorMessage: () => null,
+      );
+    } on Object catch (error) {
+      LoggerUtils.w('打开会话失败：$error');
+    }
+  }
+
+  Future<void> deleteSession(String id) async {
+    await ref.read(chatDaoProvider).deleteSession(id);
+    final sessions = state.sessions.where((item) => item.id != id).toList();
+    if (!ref.mounted) return;
+    if (state.sessionId == id) {
+      state = state.copyWith(
+        sessions: sessions,
+        sessionId: () => null,
+        messages: const <ChatMessage>[],
+      );
+    } else {
+      state = state.copyWith(sessions: sessions);
+    }
+  }
+
+  // -------------------------------------------------------------- 发送消息
+
+  Future<void> send(String text) async {
+    final content = text.trim();
+    if (content.isEmpty || state.isGenerating) return;
+
+    final configRepository = ref.read(aiConfigRepositoryProvider);
+    final config = configRepository.load();
+    final apiKey = await configRepository.readApiKey();
+    if (!config.isConfigured || apiKey == null || apiKey.trim().isEmpty) {
+      state = state.copyWith(
+        errorMessage: () => AppStrings.assistantNotConfigured,
+        configured: false,
+      );
+      return;
+    }
+
+    final dao = ref.read(chatDaoProvider);
+    final now = DateTime.now();
+
+    var sessionId = state.sessionId;
+    var sessions = state.sessions;
+    if (sessionId == null) {
+      final session = ChatSession(
+        id: IdUtils.next(),
+        title: _deriveTitle(content),
+        createdAt: now,
+        updatedAt: now,
+      );
+      await dao.createSession(session);
+      sessionId = session.id;
+      sessions = <ChatSession>[session, ...sessions];
+    }
+
+    final history = _buildHistory(state.messages);
+
+    final userMessage = ChatMessage(
+      id: IdUtils.next(),
+      sessionId: sessionId,
+      role: ChatRole.user,
+      content: content,
+      createdAt: now,
+      status: ChatMessageStatus.done,
+    );
+    final assistantMessage = ChatMessage(
+      id: IdUtils.next(),
+      sessionId: sessionId,
+      role: ChatRole.assistant,
+      content: '',
+      model: config.model,
+      createdAt: now.add(const Duration(milliseconds: 1)),
+      status: ChatMessageStatus.streaming,
+    );
+
+    await dao.insertMessage(userMessage);
+    await dao.insertMessage(assistantMessage);
+
+    if (!ref.mounted) return;
+    state = state.copyWith(
+      sessionId: () => sessionId,
+      sessions: sessions,
+      messages: <ChatMessage>[...state.messages, userMessage, assistantMessage],
+      isGenerating: true,
+      errorMessage: () => null,
+      activeTool: () => null,
+      streamingMessageId: () => assistantMessage.id,
+    );
+
+    _cancelToken = CancelToken();
+    final timezone = ref.read(timezoneServiceProvider);
+
+    try {
+      final reply = await ref
+          .read(aiChatEngineProvider)
+          .run(
+            config: config,
+            apiKey: apiKey.trim(),
+            systemPrompt: AiPrompts.system(
+              now: DateTime.now(),
+              weekday: DateTimeUtils.weekdayLabel(DateTime.now().weekday),
+              timezone: timezone.name,
+            ),
+            history: history,
+            userMessage: content,
+            onDelta: (delta) => _appendDelta(assistantMessage.id, delta),
+            onToolCall: _onToolCall,
+            cancelToken: _cancelToken,
+          );
+
+      final streamed = _messageById(assistantMessage.id)?.content ?? '';
+      final finalContent = streamed.trim().isEmpty ? reply : streamed;
+      final finished = assistantMessage.copyWith(
+        content: finalContent,
+        status: ChatMessageStatus.done,
+      );
+      await dao.updateMessage(finished);
+      await dao.touchSession(sessionId, at: DateTime.now());
+      _replaceMessage(finished);
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        isGenerating: false,
+        activeTool: () => null,
+        streamingMessageId: () => null,
+      );
+    } on AppException catch (error) {
+      await _failMessage(dao: dao, message: assistantMessage, error: error);
+    } on Object catch (error, stackTrace) {
+      LoggerUtils.e('AI 对话异常', error: error, stackTrace: stackTrace);
+      await _failMessage(
+        dao: dao,
+        message: assistantMessage,
+        error: const AppException(AppErrorType.unknown, 'AI 回复失败，请稍后重试'),
+      );
+    } finally {
+      _cancelToken = null;
+    }
+  }
+
+  Future<void> _failMessage({
+    required ChatDao dao,
+    required ChatMessage message,
+    required AppException error,
+  }) async {
+    final stopped = error.type == AppErrorType.cancelled;
+    final current = _messageById(message.id) ?? message;
+    final status = stopped
+        ? ChatMessageStatus.stopped
+        : ChatMessageStatus.failed;
+    final failed = current.copyWith(
+      content: current.content.isEmpty
+          ? (stopped ? '已停止生成' : '')
+          : current.content,
+      status: status,
+    );
+    try {
+      await dao.updateMessage(failed);
+    } on Object catch (updateError) {
+      LoggerUtils.w('更新消息状态失败：$updateError');
+    }
+    _replaceMessage(failed);
+    if (!ref.mounted) return;
+    state = state.copyWith(
+      isGenerating: false,
+      activeTool: () => null,
+      streamingMessageId: () => null,
+      errorMessage: () => stopped ? null : error.message,
+    );
+  }
+
+  /// 停止生成。
+  void stop() {
+    _cancelToken?.cancel();
+  }
+
+  /// 重新生成最后一条回复。
+  Future<void> regenerate() async {
+    if (state.isGenerating) return;
+    final messages = state.messages;
+    final lastUserIndex = messages.lastIndexWhere((item) => item.isUser);
+    if (lastUserIndex < 0) return;
+
+    final userContent = messages[lastUserIndex].content;
+    final dao = ref.read(chatDaoProvider);
+    final toRemove = messages.sublist(lastUserIndex);
+    for (final message in toRemove) {
+      await dao.deleteMessage(message.id);
+    }
+    if (!ref.mounted) return;
+    state = state.copyWith(
+      messages: messages.sublist(0, lastUserIndex),
+      errorMessage: () => null,
+    );
+    await send(userContent);
+  }
+
+  /// 重试上一条失败的消息。
+  Future<void> retryLast() async {
+    await regenerate();
+  }
+
+  // -------------------------------------------------------------- 内部方法
+
+  void _appendDelta(String messageId, String delta) {
+    if (!ref.mounted || delta.isEmpty) return;
+    final index = state.messages.indexWhere((item) => item.id == messageId);
+    if (index < 0) return;
+    final current = state.messages[index];
+    final updated = current.copyWith(
+      content: current.content + delta,
+      status: ChatMessageStatus.streaming,
+    );
+    final list = List<ChatMessage>.from(state.messages)..[index] = updated;
+    state = state.copyWith(messages: list);
+  }
+
+  void _replaceMessage(ChatMessage message) {
+    if (!ref.mounted) return;
+    final index = state.messages.indexWhere((item) => item.id == message.id);
+    if (index < 0) return;
+    final list = List<ChatMessage>.from(state.messages)..[index] = message;
+    state = state.copyWith(messages: list);
+  }
+
+  ChatMessage? _messageById(String id) {
+    for (final message in state.messages) {
+      if (message.id == id) return message;
+    }
+    return null;
+  }
+
+  void _onToolCall(String toolName) {
+    if (!ref.mounted) return;
+    state = state.copyWith(activeTool: () => _toolLabel(toolName));
+  }
+
+  String _toolLabel(String name) {
+    switch (name) {
+      case AiToolRegistry.getTodayTasks:
+        return '正在查询今日任务…';
+      case AiToolRegistry.getTasksByDate:
+      case AiToolRegistry.getTasksByDateRange:
+        return '正在查询指定日期的任务…';
+      case AiToolRegistry.getOverdueTasks:
+        return '正在查询逾期任务…';
+      case AiToolRegistry.getPendingTasks:
+        return '正在查询待处理任务…';
+      case AiToolRegistry.searchTasks:
+        return '正在搜索任务…';
+      case AiToolRegistry.getTaskStatistics:
+        return '正在统计任务完成情况…';
+      case AiToolRegistry.getPlannedRecurringTasks:
+        return '正在推算周期任务计划…';
+      default:
+        return AppStrings.queryingTasks;
+    }
+  }
+
+  List<Map<String, dynamic>> _buildHistory(List<ChatMessage> messages) {
+    final finished = messages
+        .where(
+          (item) =>
+              item.role == ChatRole.user || item.role == ChatRole.assistant,
+        )
+        .where(
+          (item) =>
+              item.status == ChatMessageStatus.done ||
+              item.status == ChatMessageStatus.stopped,
+        )
+        .where((item) => item.content.trim().isNotEmpty)
+        .toList(growable: false);
+
+    final recent = finished.length > 20
+        ? finished.sublist(finished.length - 20)
+        : finished;
+
+    return recent
+        .map(
+          (item) => <String, dynamic>{
+            'role': item.role.wire,
+            'content': item.content,
+          },
+        )
+        .toList(growable: false);
+  }
+
+  String _deriveTitle(String content) {
+    final singleLine = content.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (singleLine.length <= 20) return singleLine;
+    return '${singleLine.substring(0, 20)}…';
+  }
+}
+
+final NotifierProvider<ChatNotifier, ChatState> chatProvider =
+    NotifierProvider<ChatNotifier, ChatState>(ChatNotifier.new);

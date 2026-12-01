@@ -1,0 +1,66 @@
+# 变更记录
+
+## [1.0.0] - 2026-12-01
+
+首个可运行版本。基于原 `zodiac` 客户端（wanandroid 第三方 App）完成整体重构，转为本地优先的运维任务管理工具。
+
+### 重构
+
+- 删除原有业务代码（首页/知识体系/公众号/登录注册/热词等页面、网络层、模型、路由、工具类），保留 Android/iOS 原生工程与包名 `com.example.zodiac`。
+- 重置依赖：移除 `provider`、`go_router`（旧版本）、`flutter_svg`、`cached_network_image`、`pull_to_refresh`、`fluttertoast`、`freezed` 等与本业务无关的库。
+- 重新设计目录结构：`app / core / features`，按功能纵向分层的 `data / domain / presentation`。
+
+### 新增功能
+
+- 任务 CRUD：标题、描述、提醒时间、重复类型（不重复/每周/每月）、重复规则。
+- 周期任务按「任务定义 + 执行记录」双表建模，历史记录独立保存。
+- 滚动生成未来 30 天的执行记录，唯一索引兜底去重。
+- 系统本地通知：注册、取消、启动/前台自动校准、失败记录与重试。
+- 通知三个操作：已处理、稍后提醒、查看任务。
+- 五种延迟：10 分钟 / 1 小时 / 1 星期 / 1 个月 / 3 个月（自然月计算）。
+- 待处理页按「已逾期 / 今日 / 明日 / 本周 / 后续」分组，顶部展示今日概览。
+- 全部任务页：数据库分页、搜索、状态/日期/重复类型筛选、排序。
+- 任务详情页：基础信息、时间字段、操作轨迹。
+- 停止重复提醒、取消本次任务、软删除任务。
+- AI 助手：OpenAI 兼容配置、流式对话、Markdown 渲染、历史会话、Tool Calling 读取本地任务、无工具模型降级方案。
+- 浅色/深色/跟随系统主题，Material 3 视觉规范，状态色 + 图标 + 文字三重标识。
+
+### 基础能力
+
+- `DateTimeUtils`、`IdUtils`、`LoggerUtils`、`ValidatorUtils`、`Debouncer/Throttler`、`PlatformUtils`。
+- `AppDatabase`（建表 + 迁移机制 + 外键）、`NotificationService`、`TimezoneService`、`StorageService`、`SecureStorageService`。
+- 通用组件：加载、空态、错误态、确认弹窗、SnackBar、任务卡片、状态标签、延迟选择面板。
+
+### 验证记录
+
+| 检查项 | 命令 | 结果 |
+| --- | --- | --- |
+| 依赖解析 | `flutter pub get` | 通过 |
+| 格式化 | `dart format .` | 通过 |
+| 静态分析 | `flutter analyze` | 通过（0 error / 0 warning） |
+| 测试 | `flutter test` | 90 个用例全部通过 |
+| Android 构建 | `flutter build apk --debug` | **未能在当前环境执行** |
+| iOS 构建 | `flutter build ios --simulator --no-codesign` | **未能在当前环境执行** |
+
+构建未执行的原因（环境限制，非代码问题）：
+
+1. 当前执行环境禁止写入 Flutter SDK 缓存目录（`~/env/flutter/bin/cache`），`flutter build` 在写入 `engine.stamp` 时被文件策略拦截；
+2. 环境无法访问 `maven.google.com`（网络超时），Gradle 无法拉取 Android 依赖；
+3. 本机 Xcode 安装不完整且未安装 CocoaPods，无法编译 iOS。
+
+因此本版本**未声称**完成真机/模拟器构建验证。请在具备完整 Android SDK（Platform 37）与 Xcode 的环境中执行：
+
+```bash
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --debug        # Android
+flutter build ios --simulator --no-codesign   # iOS（需 Xcode + CocoaPods）
+```
+
+### 已知问题
+
+- 通知按钮统一打开 App 后再执行操作（原因见 `NOTIFICATION.md` 第 3 节）。
+- `flutter_markdown` 已被官方标记由 `flutter_markdown_plus` 替代，本项目直接使用后者。
+- 未启用 `gen-l10n`，文案集中在 `AppStrings`（原因见 `README.md` 第 7 节）。
+- Release 构建仍使用 Flutter 模板的 debug 签名，正式发布前需配置自有签名。
