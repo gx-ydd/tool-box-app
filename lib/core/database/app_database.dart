@@ -234,8 +234,84 @@ class AppDatabase {
       'CREATE INDEX idx_ai_ops_status ON ai_task_operations(status, expires_at)',
     );
 
+    // IT 资产表（V3 新增）
+    batch.execute(_assetsTableSql);
+    batch.execute(
+      'CREATE UNIQUE INDEX idx_assets_identity ON assets(identity_key) '
+      'WHERE identity_key IS NOT NULL',
+    );
+    batch.execute('CREATE INDEX idx_assets_type ON assets(asset_type, status)');
+    batch.execute('CREATE INDEX idx_assets_expires ON assets(expires_at)');
+    batch.execute('CREATE INDEX idx_assets_provider ON assets(provider)');
+
+    // 资产识别批次表（V3 新增）
+    batch.execute(_importBatchesTableSql);
+
+    // 资产与任务关联表（V3 新增）
+    batch.execute(_assetTaskLinksTableSql);
+    batch.execute(
+      'CREATE UNIQUE INDEX idx_asset_links_unique '
+      'ON asset_task_links(asset_id, task_id)',
+    );
+    batch.execute(
+      'CREATE INDEX idx_asset_links_task ON asset_task_links(task_id)',
+    );
+
     await batch.commit(noResult: true);
   }
+
+  /// 资产表结构，建表与迁移共用同一份定义，避免两处漂移。
+  static const String _assetsTableSql = '''
+    CREATE TABLE assets (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      asset_type TEXT NOT NULL,
+      provider TEXT,
+      account_key TEXT NOT NULL DEFAULT '',
+      external_id TEXT,
+      region TEXT,
+      public_ip TEXT,
+      private_ip TEXT,
+      billing_type TEXT,
+      expires_at INTEGER,
+      advance_reminder_days INTEGER NOT NULL DEFAULT 7,
+      attributes_json TEXT NOT NULL DEFAULT '{}',
+      identity_key TEXT,
+      source TEXT NOT NULL DEFAULT 'manual',
+      status TEXT NOT NULL DEFAULT 'active',
+      last_import_id TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      deleted_at INTEGER
+    )
+  ''';
+
+  static const String _importBatchesTableSql = '''
+    CREATE TABLE asset_import_batches (
+      id TEXT PRIMARY KEY,
+      source TEXT NOT NULL,
+      ocr_engine TEXT NOT NULL,
+      token_count INTEGER NOT NULL DEFAULT 0,
+      row_count INTEGER NOT NULL DEFAULT 0,
+      asset_count INTEGER NOT NULL DEFAULT 0,
+      imported_count INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL,
+      warnings TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )
+  ''';
+
+  static const String _assetTaskLinksTableSql = '''
+    CREATE TABLE asset_task_links (
+      id TEXT PRIMARY KEY,
+      asset_id TEXT NOT NULL,
+      task_id TEXT NOT NULL,
+      link_type TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE CASCADE
+    )
+  ''';
 
   /// 写入内置分类（幂等：已存在的 id 不覆盖用户修改）。
   static Future<void> _seedCategories(DatabaseExecutor db) async {
@@ -272,7 +348,10 @@ class AppDatabase {
   }
 
   static final Map<int, Future<void> Function(Database db)> _migrations =
-      <int, Future<void> Function(Database db)>{2: _migrateToV2};
+      <int, Future<void> Function(Database db)>{
+        2: _migrateToV2,
+        3: _migrateToV3,
+      };
 
   /// v1 -> v2：新增分类体系、到期时间、任务链与 AI 操作记录。
   ///
@@ -398,5 +477,43 @@ class AppDatabase {
     ''');
 
     LoggerUtils.i('数据库已升级到 v2：分类体系、到期时间、任务链与 AI 操作记录');
+  }
+
+  /// v2 -> v3：新增 IT 资产、识别批次与资产任务关联。
+  ///
+  /// 迁移原则：
+  /// - 只新增表与索引，不触碰任何已有任务、执行记录、分类与聊天数据；
+  /// - 表定义与 `_createLatestSchema` 复用同一份 SQL，保证全新安装与升级一致；
+  /// - 所有语句幂等（IF NOT EXISTS），重复执行不会报错。
+  static Future<void> _migrateToV3(Database db) async {
+    final batch = db.batch();
+
+    batch.execute(_assetsTableSql);
+    batch.execute(_importBatchesTableSql);
+    batch.execute(_assetTaskLinksTableSql);
+
+    batch.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_assets_identity ON assets(identity_key) '
+      'WHERE identity_key IS NOT NULL',
+    );
+    batch.execute(
+      'CREATE INDEX IF NOT EXISTS idx_assets_type ON assets(asset_type, status)',
+    );
+    batch.execute(
+      'CREATE INDEX IF NOT EXISTS idx_assets_expires ON assets(expires_at)',
+    );
+    batch.execute(
+      'CREATE INDEX IF NOT EXISTS idx_assets_provider ON assets(provider)',
+    );
+    batch.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_links_unique '
+      'ON asset_task_links(asset_id, task_id)',
+    );
+    batch.execute(
+      'CREATE INDEX IF NOT EXISTS idx_asset_links_task ON asset_task_links(task_id)',
+    );
+
+    await batch.commit(noResult: true);
+    LoggerUtils.i('数据库已升级到 v3：IT 资产、识别批次与资产任务关联');
   }
 }

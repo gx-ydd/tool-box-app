@@ -1,6 +1,6 @@
 # 数据库设计
 
-数据库文件：应用文档目录下 `zodiac_ops.db`，当前版本 `2`。
+数据库文件：应用文档目录下 `zodiac_ops.db`，当前版本 `3`。
 
 - 引擎：SQLite（`sqflite`）
 - 外键：`PRAGMA foreign_keys = ON`（在 `onConfigure` 中开启）
@@ -14,6 +14,9 @@ task_categories (1) ────< (N) tasks (1) ────< (N) task_instances
 chat_sessions (1) ────< (N) chat_messages
                               chat_messages (1) ────< (N) ai_task_operations
 tasks (自关联) ─── source_task_id / task_chain_id
+
+assets (1) ────< (N) asset_task_links >──── (1) tasks      -- 资产续费提醒等关联
+asset_import_batches (1) ────< (N) assets.last_import_id   -- 仅记录来源批次，无物理外键
 ```
 
 - `task_categories` 与 `tasks` 之间**未建立物理外键**（`ALTER TABLE` 无法追加外键），
@@ -21,6 +24,10 @@ tasks (自关联) ─── source_task_id / task_chain_id
 - 删除任务定义采用软删除，历史执行记录与日志保留。
 - 「生成下次待办」产生的任务通过 `source_task_id` / `task_chain_id` 关联，
   删除来源任务**不会**级联删除后续任务。
+- `asset_task_links` 对 `assets.id` 有外键（`ON DELETE CASCADE`），对 `tasks.id` 无外键：
+  任务采用软删除，关联记录需要保留历史。
+- `assets.identity_key` 是去重键（`provider|账号|地域|externalId`），
+  仅在存在外部实例 ID 时生成，并建立**部分唯一索引**。
 
 ## 2. task_categories：任务分类（v2 新增）
 
@@ -201,7 +208,84 @@ CREATE INDEX idx_ai_ops_status  ON ai_task_operations(status, expires_at);
 - 记录中不包含 API Key 等敏感信息。
 - 历史卡片执行后状态为终态，无法重复执行。
 
-## 8. 分页与筛选查询
+## 8. assets：IT 资产（v3 新增）
+
+```sql
+CREATE TABLE assets (
+  id                    TEXT PRIMARY KEY,
+  name                  TEXT NOT NULL,
+  asset_type            TEXT NOT NULL,           -- cloud_server / ssl_certificate / domain / ...
+  provider              TEXT,                    -- aliyun / tencentcloud / aws / ...
+  account_key           TEXT NOT NULL DEFAULT '',-- 同厂商多账号区分
+  external_id           TEXT,                    -- 云平台实例 ID
+  region                TEXT,
+  public_ip             TEXT,
+  private_ip            TEXT,
+  billing_type          TEXT,                    -- 包年包月 / 按量付费
+  expires_at            INTEGER,                 -- 真实到期时间（UTC）
+  advance_reminder_days INTEGER NOT NULL DEFAULT 7,
+  attributes_json       TEXT NOT NULL DEFAULT '{}', -- 类型相关扩展字段
+  identity_key          TEXT,                    -- provider|账号|地域|externalId
+  source                TEXT NOT NULL DEFAULT 'manual', -- manual / ocr
+  status                TEXT NOT NULL DEFAULT 'active', -- active / archived
+  last_import_id        TEXT,                    -- 来源识别批次
+  created_at            INTEGER NOT NULL,
+  updated_at            INTEGER NOT NULL,
+  deleted_at            INTEGER
+);
+
+CREATE UNIQUE INDEX idx_assets_identity ON assets(identity_key) WHERE identity_key IS NOT NULL;
+CREATE INDEX idx_assets_type    ON assets(asset_type, status);
+CREATE INDEX idx_assets_expires ON assets(expires_at);
+CREATE INDEX idx_assets_provider ON assets(provider);
+```
+
+- 采用公共字段 + `attributes_json` 扩展：服务器存 CPU/内存，证书存签发机构，
+  避免为每种资产建一张表。
+- 去重**只依据** `identity_key`；仅有名称或 IP 相同只会提示「疑似重复」，不自动合并。
+- 删除为软删除（写 `deleted_at`），关联任务与历史仍可追溯。
+
+## 9. asset_import_batches：资产识别批次（v3 新增）
+
+```sql
+CREATE TABLE asset_import_batches (
+  id             TEXT PRIMARY KEY,
+  source         TEXT NOT NULL,        -- camera / gallery
+  ocr_engine     TEXT NOT NULL,        -- mlkit_zh
+  token_count    INTEGER NOT NULL DEFAULT 0,
+  row_count      INTEGER NOT NULL DEFAULT 0,
+  asset_count    INTEGER NOT NULL DEFAULT 0,
+  imported_count INTEGER NOT NULL DEFAULT 0,
+  status         TEXT NOT NULL,        -- draft / imported / cancelled
+  warnings       TEXT,                 -- 换行分隔的提示
+  created_at     INTEGER NOT NULL,
+  updated_at     INTEGER NOT NULL
+);
+```
+
+- 只记录「这次识别识别出多少、导入多少」，**不保存原始图片与完整 OCR 文本**，
+  避免把敏感信息长期留在数据库。
+
+## 10. asset_task_links：资产与任务关联（v3 新增）
+
+```sql
+CREATE TABLE asset_task_links (
+  id         TEXT PRIMARY KEY,
+  asset_id   TEXT NOT NULL,
+  task_id    TEXT NOT NULL,
+  link_type  TEXT NOT NULL,   -- renewal
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE CASCADE
+);
+
+CREATE UNIQUE INDEX idx_asset_links_unique ON asset_task_links(asset_id, task_id);
+CREATE INDEX idx_asset_links_task ON asset_task_links(task_id);
+```
+
+- 一个资产可关联多个任务（续费、巡检等），因此使用独立关联表而非在任务表加字段。
+- 唯一索引保证同一资产同一任务只关联一次。
+
+## 11. 分页与筛选查询
 
 ```sql
 SELECT i.*, t.repeat_type AS repeat_type
@@ -222,7 +306,7 @@ LIMIT :limit OFFSET :offset;
   `strftime('%Y-%m-%d', reminder_at/1000, 'unixepoch', 'localtime')` 分组统计，
   不使用当前已加载的数据量。
 
-## 9. 时间处理约定
+## 12. 时间处理约定
 
 1. 写入：`DateTime.toUtc().millisecondsSinceEpoch`。
 2. 读取：`DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true)`。
@@ -230,15 +314,20 @@ LIMIT :limit OFFSET :offset;
 4. 周期计算：在任务 `timezone` 对应的时区内进行，再转回 UTC。
 5. 自然月/自然年：1 月 31 日 + 1 个月 = 2 月最后一天；闰年 2 月 29 日。
 
-## 10. 版本与迁移
+## 13. 版本与迁移
 
-- 版本号：`AppConstants.databaseVersion`（当前 `2`）。
-- 建表：`AppDatabase._createLatestSchema`（全新安装直接建 v2 结构）。
+- 版本号：`AppConstants.databaseVersion`（当前 `3`）。
+- 建表：`AppDatabase._createLatestSchema`（全新安装直接建 v3 结构）。
 - 升级：`AppDatabase._migrations`（`目标版本 -> 迁移脚本`），`onUpgrade` 按版本顺序执行，
   每个脚本在 sqflite 提供的同一事务内执行，失败整体回滚。
 - v1 → v2 迁移内容：新增 `task_categories`、`ai_task_operations`；
   `tasks` / `task_instances` 追加列；历史任务统一归入 `other`；
   执行记录补齐分类名称快照；写入内置分类；补充索引。
+- v2 → v3 迁移内容：只新增 `assets`、`asset_import_batches`、`asset_task_links`
+  三张表及索引，**不修改任何已有表与数据**；表定义与全新安装路径复用同一份 SQL，
+  迁移语句全部 `IF NOT EXISTS`，重复执行安全。
+- 迁移测试：`test/database_migration_test.dart`（v1 → 最新）、
+  `test/asset_migration_test.dart`（v2 → v3，含历史任务保留与唯一索引生效）。
 - 降级：`onDatabaseDowngradeDelete`（开发期策略，正式环境应改为显式迁移）。
 
 新增版本步骤：递增版本号 → 在 `_migrations` 中追加脚本 → 更新本文档与 `CHANGELOG.md`。

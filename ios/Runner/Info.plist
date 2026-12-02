@@ -26,6 +26,12 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>用于拍摄服务器、证书等 IT 资产信息，并在本机离线完成文字识别</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>用于选择资产控制台截图，并在本机离线完成文字识别</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>用于保存裁剪后的资产截图</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -2,13 +2,28 @@
 
 一款基于 Flutter 的轻量级个人运维任务管理工具，用于记录日常巡检、服务器维护、证书续期、系统检查、数据备份等运维工作。
 
-V2.0 采用**本地优先（local-first）**架构：任务、执行记录与聊天记录全部保存在本机 SQLite，除 AI 对话外所有功能均可离线使用；不需要注册登录，不依赖自有后端。
+V3.0 采用**本地优先（local-first）**架构：任务、执行记录、聊天记录与 IT 资产全部保存在本机 SQLite，除 AI 对话外所有功能均可离线使用；不需要注册登录，不依赖自有后端。
+
+V3.0 新增「IT 资产」：拍照/相册截图 → **手机本地 OCR** → 用户确认 → AI 结构化 → 人工核对入库，
+并可依据真实到期时间自动生成续费提醒任务。详见 [OCR.md](OCR.md)。
 
 ---
 
-## 1. 功能清单（V2.0 实际完成）
+## 1. 功能清单（V3.0 实际完成）
 
-### 任务分类与智能提醒（V2 新增）
+
+### IT 资产与本地 OCR（V3 新增）
+
+- 「IT 资产」页：按类型筛选、关键词搜索、下拉刷新；卡片展示类型、厂商/实例、IP 与到期倒计时（已过期红、30 天内橙）。
+- 智能资产录入：拍照或相册选图 → 裁剪 → **本机 ML Kit 中文识别**（离线，不上传图片）→ 预览原文并可删除敏感内容 → 用户确认后才调用 AI 结构化。
+- OCR 文本按坐标还原为视觉行（`[ROW_n]`），连同行内文字块坐标一起提供给 AI，降低表格字段错位概率。
+- AI 解析复用现有 OpenAI 兼容配置；输出经本地结构校验与**原文证据核对**（实例 ID / IP / 到期时间对不上即标记待复核）。
+- 预览页逐条勾选、编辑、移除，支持批量导入；导入结果区分新增 / 更新 / 无变化 / 跳过疑似重复 / 信息不完整。
+- 去重只依据「厂商 + 账号 + 地域 + 实例 ID」，仅名称或 IP 相同只提示重复，不自动合并。
+- 资产详情可编辑信息、归档，并按「真实到期时间 − 提前天数」生成单次续费提醒任务（无到期时间不生成、已有未完成提醒不重复创建）。
+- 识别批次留痕（来源、文字块数、行数、资产数、导入数），不保存原始图片与完整 OCR 原文。
+
+### 任务分类与智能提醒（V2）
 
 - 19 个内置运维分类：SSL 证书更换、服务器/域名/云服务/软件授权续费、服务器巡检、数据库巡检、数据备份检查、数据恢复演练、系统补丁、安全扫描、权限审计、凭证轮换、日志清理、网络巡检、应用健康检查、容量检查、灾备演练、其他。
 - 分类包含图标、颜色、排序、启停与**默认提醒策略**（不提醒 / N 天后 / N 星期后 / N 个月后 / N 年后 + 具体时分）。
@@ -74,8 +89,8 @@ V2.0 采用**本地优先（local-first）**架构：任务、执行记录与聊
 | --- | --- |
 | Flutter | 3.44.4（stable） |
 | Dart | 3.12.2 |
-| Android | minSdk 24，compileSdk 37 |
-| iOS | 13.0+ |
+| Android | minSdk 24，compileSdk 37（ML Kit 中文模型随包） |
+| iOS | 15.5+（ML Kit 中文识别要求，需补 Podfile，见 OCR.md） |
 
 ## 3. 启动方式
 
@@ -101,6 +116,9 @@ flutter run -d <deviceId>
 6. 「全部任务」页可检索历史记录、按分类/状态/日期/重复类型筛选。
 7. 设置 → 任务分类管理：维护分类、图标、颜色与默认提醒策略。
 8. 设置 → AI 服务配置：填写服务名称、Base URL（可带或不带 `/v1`）、API Key、模型，可先「测试连接」。
+9. 待处理页右上角或「设置 → IT 资产」进入资产页，点「识别资产」拍照/选图；识别完成后先核对原文，再点「发送并分析」。
+10. 在预览页逐条确认资产字段（有警告的条目建议展开核对来源行），确认后导入；可勾选「为有到期时间的资产创建续费提醒」。
+11. 资产详情页可「生成续费提醒」，提醒时间为「到期日 − 提前天数」，生成后任务出现在待处理列表。
 
 ## 5. 常用命令
 
@@ -125,10 +143,11 @@ lib/
 │   └── presentation/             # 主框架、通知与生命周期协调器
 ├── core/
 │   ├── constants/                # 常量、文案、存储键
-│   ├── database/                 # SQLite 建表、种子分类与 v1→v2 迁移
+│   ├── database/                 # SQLite 建表、种子分类与 v1→v2→v3 迁移
 │   ├── exceptions/               # 统一异常模型
-│   ├── services/                 # 通知、时区、配置、安全存储
-│   ├── utils/                    # 日期、ID、日志、校验、防抖、平台
+│   ├── services/                 # 通知、时区、配置、安全存储、图片、OCR
+│   ├── models/                   # OCR 结果模型（与识别引擎解耦）
+│   ├── utils/                    # 日期、ID、日志、校验、防抖、平台、OCR 布局解析
 │   └── widgets/                  # 通用加载/空态/错误态/弹窗/提示
 └── features/
     ├── home/                     # Tab1 待处理任务（自然日分组 + 折叠）
@@ -138,11 +157,16 @@ lib/
     │   └── presentation/         # 页面、providers、组件（分类选择、生成弹窗）
     ├── ai_assistant/
     │   ├── data/                 # 会话、操作计划模型与 DAO、配置仓储
-    │   ├── domain/               # OpenAI 客户端、工具注册、校验/执行/计划服务
+    │   ├── domain/               # OpenAI 客户端、工具注册、校验/执行/计划服务、文本补全
     │   └── presentation/         # 聊天页、确认卡片、配置页、providers
+    ├── assets/                   # V3：IT 资产
+    │   ├── data/                 # 资产 / 识别批次 / 任务关联模型、DAO、仓储
+    │   ├── domain/services/      # 字段提取、AI 解析、证据校验、识别编排、导入、任务联动
+    │   └── presentation/         # 列表、识别、预览、详情页与表单、providers
     └── settings/                 # 设置页、分类管理页、主题状态
 test/
 ├── helpers/test_env.dart         # 内存数据库 + 假通知服务的测试环境
+├── helpers/asset_test_env.dart   # 资产服务测试环境 + 假 AI 客户端
 ├── date_time_utils_test.dart
 ├── recurrence_service_test.dart
 ├── pending_grouper_test.dart     # 自然日分组 + 延迟 + 实例状态
@@ -151,6 +175,11 @@ test/
 ├── task_service_test.dart
 ├── task_repository_test.dart
 ├── database_migration_test.dart  # v1→v2 迁移与历史数据兼容
+├── asset_migration_test.dart     # v2→v3 迁移与唯一索引
+├── asset_import_test.dart        # 去重导入、资产任务联动
+├── asset_ai_parser_test.dart     # AI JSON 容错与证据校验
+├── asset_field_extractor_test.dart # IP / 实例 ID / 日期规则提取
+├── ocr_layout_parser_test.dart   # 坐标行聚合与结构化输出
 ├── ai_assistant_test.dart        # 查询工具、操作计划、执行与失效校验
 ├── openai_client_test.dart
 ├── pending_page_test.dart
@@ -169,6 +198,8 @@ test/
 | 本地通知 | `flutter_local_notifications` + `timezone` / `flutter_timezone` |
 | 网络 | `dio`（SSE 流式解析） |
 | 配置 / 密钥 | `shared_preferences` / `flutter_secure_storage` |
+| 本地 OCR | `google_mlkit_text_recognition`（中文模型）+ `image`（预处理） |
+| 图片 | `image_picker` / `image_cropper` |
 | 其他 | `intl`、`logger`、`uuid`、`flutter_markdown_plus` |
 
 ### 与原任务说明的差异（及原因）
@@ -179,10 +210,16 @@ test/
 4. **新增 `notification_state` 字段**：需求要求「通知调度失败可重试」，因此在执行记录上独立记录调度状态。
 5. **V2 未实现「批量修改任务」工具**：`prepare_batch_update_tasks` 未提供。任务定义级修改会重建未来执行记录，批量场景下难以给出一致的前后对比；V2 保留单条 `prepare_update_task`（支持 `scope=series`），其余能力按需求实现。
 6. **分类与任务未建立物理外键**：SQLite `ALTER TABLE` 无法追加外键，v1 升级必须保持历史数据；改为由 `TaskCategoryService` 在写入前校验分类存在且启用。
+7. **OCR 采用「本地识别 + 文本 AI 结构化」**：不接入云端 OCR（避免额外密钥与图片外传），
+   `google_mlkit_text_recognition` 锁定 0.17.1、`image_cropper` 锁定 12.2.1，
+   原因是更高版本要求 Flutter ≥ 3.47，与当前 3.44.4 不兼容。
+8. **表格还原为启发式算法**：不引入表格识别模型，按坐标聚合并把行内坐标交给 AI；
+   复杂合并单元格仍需人工在预览页修正。
 
 ## 8. 数据库
 
-见 [DATABASE.md](DATABASE.md)。核心是「任务定义」与「任务执行记录」分离，并在 V2 增加分类表、到期时间、任务链与 AI 操作记录。
+见 [DATABASE.md](DATABASE.md)。核心是「任务定义」与「任务执行记录」分离；
+V2 增加分类、到期时间、任务链与 AI 操作记录；V3 增加 `assets`、`asset_import_batches`、`asset_task_links`。
 
 ## 9. 通知机制
 
@@ -190,20 +227,22 @@ test/
 
 ## 10. 架构说明
 
-见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+见 [ARCHITECTURE.md](ARCHITECTURE.md)；OCR 与资产识别流程见 [OCR.md](OCR.md)。
 
 ## 11. 编译与测试结果
 
 | 检查项 | 命令 | 结果 |
 | --- | --- | --- |
-| 依赖解析 | `flutter pub get` | 通过（依赖未变更） |
-| 格式化 | `dart format .` | 通过，96 个文件无需改动 |
+| 依赖解析 | `flutter pub get` | 通过（新增 OCR / 图片 4 个依赖） |
+| 格式化 | `dart format .` | 通过，131 个文件无需改动 |
 | 静态分析 | `flutter analyze` | 通过，0 issue |
-| 单元与组件测试 | `flutter test` | **141 个用例全部通过** |
+| 单元与组件测试 | `flutter test` | **176 个用例全部通过** |
 | Android 构建 | `flutter build apk --debug` | 未在当前环境执行 |
 | iOS 构建 | `flutter build ios --simulator --no-codesign` | 未在当前环境执行 |
 
-测试覆盖：分类初始化幂等与策略计算（含月末、闰年、跨年、到期前提醒）、分类管理规则、自然日分组与折叠、
+测试覆盖：OCR 视觉行聚合与结构化输出、IP/实例 ID/日期规则提取、AI JSON 容错与证据校验、
+资产去重导入（新增/更新/无变化/疑似重复）、资产续费提醒联动、v2→v3 迁移与唯一索引、
+分类初始化幂等与策略计算（含月末、闰年、跨年、到期前提醒）、分类管理规则、自然日分组与折叠、
 生成下次待办（继承字段、事务完成、重复防护、任务链、来源删除不级联）、周期计算、状态流转、通知调度与失败降级、
 SQLite 分页/搜索/筛选/排序、v1→v2 迁移与历史数据兼容、AI 查询工具、操作计划生成/确认/取消/过期/并发修改拒绝、批量事务回滚。
 
@@ -226,6 +265,11 @@ SQLite 分页/搜索/筛选/排序、v1→v2 迁移与历史数据兼容、AI �
 - **不支持批量修改任务**：见第 7 节差异说明。
 - **Web / 桌面端不支持**：`sqflite` 与本地通知面向 Android/iOS。
 - **未做签名配置**：Release 构建沿用 Flutter 模板的 debug 签名，正式发布需替换为自有签名。
+- **OCR 识别质量受截图影响**：反光、低对比度小字会降低准确率；表格还原是启发式算法，
+  合并单元格等复杂布局需人工修正（详见 [OCR.md](OCR.md)）。
+- **AI 分析仍可能错配字段**：本地校验只能发现「原文中不存在的值」，预览页必须人工确认。
+- **iOS 中文识别需补 Pod**：`GoogleMLKit/TextRecognitionChinese`，本机未验证；未安装时中文识别可能退化。
+- **原始图片不落库**：导入后不保留截图，后续如需复核只能重新截图识别。
 
 ## 13. 版本记录
 

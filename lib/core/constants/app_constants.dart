@@ -3,13 +3,13 @@ class AppConstants {
   const AppConstants._();
 
   static const String appName = '运维任务';
-  static const String appVersion = '2.0.0';
+  static const String appVersion = '3.0.0';
 
   /// 本地数据库文件名。
   static const String databaseName = 'zodiac_ops.db';
 
   /// 数据库版本号。新增迁移脚本时必须同步递增。
-  static const int databaseVersion = 2;
+  static const int databaseVersion = 3;
 
   /// 列表分页大小。
   static const int pageSize = 20;
@@ -40,6 +40,18 @@ class AppConstants {
 
   /// 待处理列表单页容量。
   static const int pendingPageSize = 50;
+
+  /// 单次 OCR 识别允许导入的资产上限，避免个别截图触发超大批量写入。
+  static const int maxAssetsPerImport = 100;
+
+  /// 资产到期续费提醒的默认提前天数。
+  static const int defaultAssetAdvanceDays = 7;
+
+  /// 发送给 AI 的 OCR 文本上限（字符），超出部分截断并提示用户。
+  static const int maxOcrTextForAi = 12000;
+
+  /// 资产列表单页容量。
+  static const int assetPageSize = 30;
 
   /// 全局统一的动画时长。
   static const Duration animationDuration = Duration(milliseconds: 200);

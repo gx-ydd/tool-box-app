@@ -1,5 +1,73 @@
 # 变更记录
 
+## [3.0.0] - 2026-12-02
+
+在 V2.0 基础上增量开发，新增「IT 资产 + 本地 OCR 智能录入」，不改变既有任务架构与数据。
+
+### 依赖与原生配置
+
+- 新增 `image_picker` 1.2.4、`image_cropper` 12.2.1、`google_mlkit_text_recognition` 0.17.1、`image` 4.13.1。
+- Android：`build.gradle.kts` 引入 `com.google.mlkit:text-recognition-chinese:16.0.1`；
+  `AndroidManifest.xml` 注册 `com.yalantis.ucrop.UCropActivity`。未声明 `CAMERA` 权限（走系统相机 Intent）。
+- iOS：`Info.plist` 增加相机、相册用途说明；中文识别 Pod 需在完整环境补充（见 `OCR.md`）。
+
+### 数据库（v2 → v3）
+
+- 新增 `assets`：公共字段 + `attributes_json` 扩展，`identity_key` 部分唯一索引用于去重，
+  软删除保留历史。
+- 新增 `asset_import_batches`：记录识别来源、文字块/行/资产/导入数量，不保存图片与 OCR 原文。
+- 新增 `asset_task_links`：资产与任务多对多关联（`renewal`），对资产级联删除、对任务不级联。
+- 迁移只新增表与索引，`IF NOT EXISTS` 幂等；历史任务、执行记录、分类、聊天与 AI 操作数据不受影响。
+- 新增 `test/asset_migration_test.dart` 覆盖 v2→v3 与唯一索引。
+
+### 本地 OCR 基础能力（`core`）
+
+- `OcrResult` / `OcrToken`：与引擎解耦的识别结果，保留每个文字块的 `BoundingBox`。
+- `ImageSourceService`：拍照、相册、裁剪、临时文件复制与清理；权限异常转为可展示错误。
+- `ImagePreprocessService`：`compute` 中做 EXIF 方向校正与长边 3200px 限制，返回 JPEG。
+- `OcrService` + `OcrEngine` 抽象 + `MlKitOcrEngine`：中文/中英混排离线识别，统一异常与空结果处理。
+- `OcrLayoutParser`：按文字高度动态容差聚合视觉行，行内按 X 排序，中文紧邻不加空格；
+  输出 `[ROW_n]` 结构化文本与带坐标的 AI 行数据。
+
+### 资产识别与导入（`features/assets`）
+
+- `AssetFieldExtractor`：本地正则提取 IPv4、云实例 ID、日期（含到期关键词附近日期）、
+  厂商、计费方式与规格，作为 AI 辅助与证据校验来源。
+- `AssetAiParser`：复用现有 AI 配置（`AiTextClient`，temperature 0.1、非流式），
+  提示词明确「不得虚构、缺失为 null、只输出 JSON」；兼容代码块包裹与前后说明文字；
+  单次上限 100 条、发送文本上限 12000 字符。
+- `AssetEvidenceValidator`：把实例 ID、公网/内网 IP、到期时间回到 OCR 原文核对，
+  对不上写入 warnings；续费类资产缺少到期时间也给出提示。
+- `AssetRecognitionService`：本地识别与 AI 分析分离；用户编辑文本后不再发送坐标，保证脱敏有效。
+- `AssetImportService`：识别批次记录、事务写入、去重判定（新增 / 更新 / 无变化 / 跳过疑似重复 / 信息不完整）；
+  草稿中为空的可选字段不覆盖已有资产值。
+- `AssetTaskLinkService`：资产类型映射任务分类，按「到期时间 − 提前天数 + 分类时分」生成单次任务，
+  写入关联表并广播 `TaskChangeNotifier`；已存在未完成提醒不重复创建；无到期时间或提醒时间已过直接拒绝。
+
+### 页面与交互
+
+- 新增 IT 资产列表（`/assets`）：类型筛选、关键词搜索、到期倒计时、刷新与识别入口。
+- 新增智能资产录入（`/assets/import`）：阶段状态（识别中 / 等待确认 / 分析中 / 完成 / 失败）、
+  图片预览、耗时与文字块统计、可编辑原文、只读表格行预览、AI 未配置引导、裁剪与重新识别。
+- 新增识别结果预览（`/assets/review`）：逐条勾选/编辑/移除、警告展示、两个开关
+  （创建续费提醒 / 允许疑似重复）、批量导入与结果汇总弹窗。
+- 新增资产详情（`/assets/:id`）：字段核对、规格扩展、关联任务、编辑、生成续费提醒、归档。
+- 待处理页右上角与「设置 → IT 资产」增加入口。
+
+### 测试
+
+- 新增 `ocr_layout_parser_test`、`asset_field_extractor_test`、`asset_ai_parser_test`、
+  `asset_import_test`、`asset_migration_test`，测试总数由 141 增至 **176**。
+- `flutter analyze` 0 issue；`dart format .` 无改动。
+
+### 已知限制
+
+- Android / iOS 真机构建未在当前环境验证（Flutter 缓存写入受限、Maven 网络、Xcode/CocoaPods 缺失）。
+- iOS 中文识别需手动补 `GoogleMLKit/TextRecognitionChinese` Pod。
+- OCR 表格还原为启发式算法，复杂布局（合并单元格、名称与 ID 分行）需人工修正。
+- 原始图片不落库，导入后无法回溯截图。
+
+
 ## [2.0.0] - 2026-12-02
 
 在 V1.0 基础上完成功能迭代，不改变整体架构（Riverpod / go_router / sqflite 双表模型保持不变）。

@@ -16,6 +16,18 @@ class RoutePath {
   /// 新建任务。
   static const String taskNew = '/task/new';
 
+  /// IT 资产列表。
+  static const String assets = '/assets';
+
+  /// 资产识别（拍照 / 相册）。
+  static const String assetImport = '/assets/import';
+
+  /// 资产识别结果预览。
+  static const String assetReview = '/assets/review';
+
+  /// 资产详情（参数为资产 ID）。
+  static String assetDetailOf(String id) => '/assets/$id';
+
   /// 设置。
   static const String settings = '/settings';
 

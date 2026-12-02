@@ -79,6 +79,11 @@ class _PendingTasksPageState extends ConsumerState<PendingTasksPage> {
                 : const Icon(Icons.refresh_rounded),
           ),
           IconButton(
+            tooltip: AppStrings.assetsTitle,
+            onPressed: () => context.push(RoutePath.assets),
+            icon: const Icon(Icons.inventory_2_outlined),
+          ),
+          IconButton(
             tooltip: AppStrings.settings,
             onPressed: () => context.push(RoutePath.settings),
             icon: const Icon(Icons.settings_outlined),

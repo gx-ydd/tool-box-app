@@ -1,7 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/database/app_database.dart';
+import '../../core/services/image_preprocess_service.dart';
+import '../../core/services/image_source_service.dart';
 import '../../core/services/notification_service.dart';
+import '../../core/services/ocr_service.dart';
 import '../../core/services/secure_storage_service.dart';
 import '../../core/services/storage_service.dart';
 import '../../core/services/timezone_service.dart';
@@ -9,12 +12,22 @@ import '../../features/ai_assistant/data/dao/ai_task_operation_dao.dart';
 import '../../features/ai_assistant/data/dao/chat_dao.dart';
 import '../../features/ai_assistant/data/repositories/ai_config_repository.dart';
 import '../../features/ai_assistant/domain/ai_chat_engine.dart';
+import '../../features/ai_assistant/domain/ai_text_client.dart';
 import '../../features/ai_assistant/domain/ai_tool_registry.dart';
 import '../../features/ai_assistant/domain/local_task_query_service.dart';
 import '../../features/ai_assistant/domain/openai_client.dart';
 import '../../features/ai_assistant/domain/services/ai_operation_executor.dart';
 import '../../features/ai_assistant/domain/services/ai_operation_validator.dart';
 import '../../features/ai_assistant/domain/services/ai_task_operation_service.dart';
+import '../../features/assets/data/dao/asset_dao.dart';
+import '../../features/assets/data/dao/asset_import_batch_dao.dart';
+import '../../features/assets/data/repositories/asset_repository.dart';
+import '../../features/assets/domain/services/asset_ai_parser.dart';
+import '../../features/assets/domain/services/asset_evidence_validator.dart';
+import '../../features/assets/domain/services/asset_field_extractor.dart';
+import '../../features/assets/domain/services/asset_import_service.dart';
+import '../../features/assets/domain/services/asset_recognition_service.dart';
+import '../../features/assets/domain/services/asset_task_link_service.dart';
 import '../../features/tasks/data/dao/task_action_log_dao.dart';
 import '../../features/tasks/data/dao/task_category_dao.dart';
 import '../../features/tasks/data/dao/task_dao.dart';
@@ -251,4 +264,90 @@ final Provider<AiChatEngine> aiChatEngineProvider = Provider<AiChatEngine>(
 final FutureProvider<NotificationPermissionStatus> notificationStatusProvider =
     FutureProvider<NotificationPermissionStatus>(
       (ref) => ref.watch(notificationServiceProvider).permissionStatus(),
+    );
+
+// ---------------------------------------------------------------- 资产与 OCR
+
+final Provider<ImageSourceService> imageSourceServiceProvider =
+    Provider<ImageSourceService>((ref) => ImageSourceService());
+
+final Provider<ImagePreprocessService> imagePreprocessServiceProvider =
+    Provider<ImagePreprocessService>((ref) => const ImagePreprocessService());
+
+/// 本地 OCR 服务。识别引擎为 ML Kit 中文模型，全程离线。
+final Provider<OcrService> ocrServiceProvider = Provider<OcrService>((ref) {
+  final service = OcrService(
+    preprocess: ref.watch(imagePreprocessServiceProvider),
+  );
+  ref.onDispose(service.dispose);
+  return service;
+});
+
+final Provider<AssetDao> assetDaoProvider = Provider<AssetDao>(
+  (ref) => AssetDao(ref.watch(appDatabaseProvider).db),
+);
+
+final Provider<AssetImportBatchDao> assetImportBatchDaoProvider =
+    Provider<AssetImportBatchDao>(
+      (ref) => AssetImportBatchDao(ref.watch(appDatabaseProvider).db),
+    );
+
+final Provider<AssetRepository> assetRepositoryProvider =
+    Provider<AssetRepository>(
+      (ref) => AssetRepository(
+        dao: ref.watch(assetDaoProvider),
+        batchDao: ref.watch(assetImportBatchDaoProvider),
+      ),
+    );
+
+final Provider<AssetFieldExtractor> assetFieldExtractorProvider =
+    Provider<AssetFieldExtractor>((ref) => const AssetFieldExtractor());
+
+final Provider<AssetEvidenceValidator> assetEvidenceValidatorProvider =
+    Provider<AssetEvidenceValidator>((ref) => const AssetEvidenceValidator());
+
+/// 复用用户已配置的 OpenAI 兼容服务做一次性结构化分析。
+final Provider<AiTextClient> aiTextClientProvider = Provider<AiTextClient>(
+  (ref) => OpenAiTextClient(
+    configRepository: ref.watch(aiConfigRepositoryProvider),
+    client: ref.watch(openAiClientProvider),
+  ),
+);
+
+final Provider<AssetAiParser> assetAiParserProvider = Provider<AssetAiParser>(
+  (ref) => AssetAiParser(
+    aiClient: ref.watch(aiTextClientProvider),
+    evidenceValidator: ref.watch(assetEvidenceValidatorProvider),
+    fieldExtractor: ref.watch(assetFieldExtractorProvider),
+    timezoneService: ref.watch(timezoneServiceProvider),
+  ),
+);
+
+final Provider<AssetRecognitionService> assetRecognitionServiceProvider =
+    Provider<AssetRecognitionService>(
+      (ref) => AssetRecognitionService(
+        ocrService: ref.watch(ocrServiceProvider),
+        aiParser: ref.watch(assetAiParserProvider),
+        fieldExtractor: ref.watch(assetFieldExtractorProvider),
+      ),
+    );
+
+final Provider<AssetImportService> assetImportServiceProvider =
+    Provider<AssetImportService>(
+      (ref) => AssetImportService(
+        database: ref.watch(appDatabaseProvider),
+        repository: ref.watch(assetRepositoryProvider),
+      ),
+    );
+
+final Provider<AssetTaskLinkService> assetTaskLinkServiceProvider =
+    Provider<AssetTaskLinkService>(
+      (ref) => AssetTaskLinkService(
+        taskService: ref.watch(taskServiceProvider),
+        taskRepository: ref.watch(taskRepositoryProvider),
+        assetRepository: ref.watch(assetRepositoryProvider),
+        categoryService: ref.watch(taskCategoryServiceProvider),
+        reminderStrategy: ref.watch(reminderStrategyServiceProvider),
+        changeNotifier: ref.watch(taskChangeNotifierProvider),
+      ),
     );

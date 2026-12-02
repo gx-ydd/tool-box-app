@@ -256,7 +256,7 @@ chore: 工程维护
 | --- | --- | --- |
 | 状态管理 | `flutter_riverpod` 3.x，统一 `Notifier` + 不可变状态类 | 不使用 `StateProvider`/`ChangeNotifierProvider` |
 | 路由 | `go_router` 18.x，`StatefulShellRoute.indexedStack` 三 Tab | 路径常量在 `app/router/route_path.dart` |
-| 数据库 | `sqflite`，`AppDatabase` 统一建表/迁移/外键 | 当前 schema v2，表结构见 `DATABASE.md` |
+| 数据库 | `sqflite`，`AppDatabase` 统一建表/迁移/外键 | 当前 schema v3，表结构见 `DATABASE.md` |
 | 数据模型 | 手写 `toMap` / `fromMap` | 不使用 freezed / json_serializable |
 | 网络 | `dio`，仅用于 AI 接口 | 无旧版 `HttpClient` 单例 |
 | 配置存储 | `shared_preferences`（`StorageService`） | 非敏感配置 |
@@ -269,7 +269,9 @@ chore: 工程维护
 | AI 写入 | `prepare_*` 工具 → `ai_task_operations` → 用户确认 → `AiOperationExecutor` | AI 不允许直接写库 |
 | 国际化 | `flutter_localizations` + 中文文案常量 `AppStrings` | 未启用 gen-l10n（原因见 README） |
 | 后端 | 无 | 本地优先，无账号体系 |
-| 平台 | Android / iOS | 已删除 web 目录 |
+| IT 资产 | `features/assets` + `assets` / `asset_import_batches` / `asset_task_links` | 公共字段 + `attributes_json`；`identity_key` 去重 |
+| 本地 OCR | `OcrService`（ML Kit 中文）+ `OcrLayoutParser` + `AssetAiParser` | 图片不外传；流程见 `OCR.md` |
+| 平台 | Android / iOS | 已删除 web 目录；iOS 中文识别需补 Pod |
 
 **依赖红线**：不要引入 `provider`、旧版路由/网络封装、`fluttertoast`、`get_it` 等与现有架构重复或冲突的库；新增依赖需说明理由。
 
@@ -277,9 +279,17 @@ chore: 工程维护
 `prepare_*` → 确认 → `AiOperationExecutor`，禁止模型直接生成 SQL 或直接调用 DAO；
 「完成并生成下次待办」必须在同一事务内提交。
 
+**V3 业务红线**：OCR 只在本机识别，原始图片不得上传或落库；AI 结构化结果必须经
+`AssetEvidenceValidator` 回原文核对后才能提示用户导入；资产去重**只**依据 `identity_key`
+（禁止仅凭名称或 IP 自动合并）；无真实到期时间不得生成续费提醒任务；
+「生成续费提醒」通过 `TaskService` 创建，禁止直接写 `tasks` / `task_instances`。
+
+**依赖红线补充**：`google_mlkit_text_recognition` 固定 0.17.x、`image_cropper` 固定 12.x，
+升级前必须确认 Flutter SDK 版本满足其 `environment` 约束。
+
 **目录约定**：`lib/app`（应用装配）、`lib/core`（基础设施，禁止依赖业务模块）、`lib/features/<模块>/{data,domain,presentation}`。
 
-**质量门禁**：提交前必须 `dart format .`、`flutter analyze`（0 error/warning）、`flutter test` 全部通过。
+**质量门禁**：提交前必须 `dart format .`、`flutter analyze`（0 error/warning）、`flutter test` 全部通过（当前 176 个用例）。
 
 **已知环境限制**：当前开发环境无法完成 `flutter build apk` / `flutter build ios`（Flutter SDK 缓存写入受限、maven 网络超时、Xcode 不完整），构建验证需在完整环境中执行。
 

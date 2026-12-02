@@ -145,6 +145,17 @@ class SettingsPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
+          const _SectionLabel('IT 资产'),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.inventory_2_outlined),
+              title: const Text(AppStrings.assetsTitle),
+              subtitle: const Text('拍照识别资产、管理到期时间与续费提醒'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.push(RoutePath.assets),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
           const _SectionLabel(AppStrings.aiService),
           Card(
             child: ListTile(

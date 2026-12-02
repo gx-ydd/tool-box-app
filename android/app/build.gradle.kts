@@ -48,4 +48,7 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    // ML Kit 中文文字识别模型：google_mlkit_text_recognition 仅以 compileOnly
+    // 声明该依赖，必须由宿主应用显式引入，否则中文识别会退化为拉丁文模型。
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 }

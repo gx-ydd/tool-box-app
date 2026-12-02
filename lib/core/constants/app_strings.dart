@@ -160,4 +160,38 @@ class AppStrings {
   static const String selectModel = '选择模型';
   static const String apiKeyHint = '密钥仅保存在系统安全存储中';
   static const String apiKeyMissing = '请填写 API Key';
+
+  // IT 资产与 OCR 识别（V3）
+  static const String assetsTitle = 'IT 资产';
+  static const String assetListSubtitle = '资产清单与到期时间';
+  static const String assetScanTitle = '智能资产录入';
+  static const String assetReviewTitle = '确认识别结果';
+  static const String assetDetailTitle = '资产详情';
+  static const String assetEmptyTitle = '还没有资产记录';
+  static const String assetEmptyMessage = '拍摄云控制台、证书或续费截图，自动识别资产与到期时间';
+  static const String assetSearchHint = '搜索名称、实例 ID、IP';
+  static const String assetTakePhoto = '拍照识别';
+  static const String assetPickGallery = '从相册选择';
+  static const String assetRecognizing = '正在本机识别文字…';
+  static const String assetAnalyzing = '正在分析识别内容…';
+  static const String assetPrivacyNotice =
+      '图片仅在本机完成文字识别，不会上传。点击「发送并分析」后，下方文本才会发送给你配置的 AI 服务。';
+  static const String assetOcrEditableHint = '可在此删除不希望发送的敏感内容';
+  static const String assetSendToAi = '发送并分析';
+  static const String assetReScan = '重新识别';
+  static const String assetCrop = '裁剪区域';
+  static const String assetReselect = '重新选择';
+  static const String assetImportAction = '导入所选资产';
+  static const String assetImportDone = '导入完成';
+  static const String assetCreateRenewalTask = '为有到期时间的资产创建续费提醒';
+  static const String assetAllowDuplicate = '允许创建疑似重复的资产';
+  static const String assetNoExpiry = '未设置到期时间';
+  static const String assetLinkedTasks = '关联的运维任务';
+  static const String assetNoLinkedTasks = '暂无关联任务';
+  static const String assetCreateRenewal = '生成续费提醒';
+  static const String assetEditInfo = '编辑资产信息';
+  static const String assetArchive = '归档资产';
+  static const String assetArchived = '资产已归档';
+  static const String assetAiNotConfigured = '尚未配置 AI 服务，无法进行结构化分析';
+  static const String assetOcrEmpty = '未识别到文字，请确认截图清晰后重试';
 }
