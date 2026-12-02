@@ -61,4 +61,22 @@ class TaskRepository {
       _instanceDao.countByStatus(from: from, to: to);
 
   Future<int> countAll() => _instanceDao.countAll();
+
+  /// 全部未处理记录数（数据库统计，非当前已加载数量）。
+  Future<int> countOpen() => _instanceDao.countOpen();
+
+  /// 按本地自然日统计未处理数量，用于日期分组头部。
+  Future<Map<String, int>> countOpenByDay() => _instanceDao.countOpenByDay();
+
+  /// 由某条执行记录派生的、仍未处理的后续任务。
+  Future<List<TaskInstance>> generatedFrom(String sourceInstanceId) =>
+      _instanceDao.findGeneratedFrom(sourceInstanceId);
+
+  /// 指定任务定义集合的执行记录（任务链展示使用）。
+  Future<List<TaskInstance>> instancesOfTasks(List<String> taskIds) =>
+      _instanceDao.findByTaskIds(taskIds);
+
+  /// 任务链上的全部任务定义。
+  Future<List<TaskDefinition>> chain(String chainId) =>
+      _taskDao.findByChain(chainId);
 }

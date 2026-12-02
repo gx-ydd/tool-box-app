@@ -9,6 +9,7 @@ import '../../../../core/utils/date_time_utils.dart';
 import '../../../../core/utils/id_utils.dart';
 import '../../../../core/utils/logger_utils.dart';
 import '../../data/dao/chat_dao.dart';
+import '../../data/models/ai_task_operation.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/chat_session.dart';
 import '../../domain/ai_prompts.dart';
@@ -19,11 +20,14 @@ class ChatState {
   const ChatState({
     this.messages = const <ChatMessage>[],
     this.sessions = const <ChatSession>[],
+    this.operations = const <AiTaskOperation>[],
     this.sessionId,
     this.isGenerating = false,
     this.errorMessage,
     this.activeTool,
     this.streamingMessageId,
+    this.noticeMessage,
+    this.executingOperationId,
     this.configured = false,
     this.privacyAccepted = true,
     this.isLoading = true,
@@ -31,6 +35,9 @@ class ChatState {
 
   final List<ChatMessage> messages;
   final List<ChatSession> sessions;
+
+  /// 当前会话内的 AI 操作计划（确认卡片数据来源）。
+  final List<AiTaskOperation> operations;
   final String? sessionId;
   final bool isGenerating;
   final String? errorMessage;
@@ -38,20 +45,33 @@ class ChatState {
   /// 当前正在执行的本地工具（用于展示"正在查询本地任务"）。
   final String? activeTool;
   final String? streamingMessageId;
+
+  /// 操作成功后的提示文案（非错误）。
+  final String? noticeMessage;
+
+  /// 正在执行的操作计划 ID，用于禁用重复点击。
+  final String? executingOperationId;
   final bool configured;
   final bool privacyAccepted;
   final bool isLoading;
 
   bool get isEmpty => messages.isEmpty;
 
+  List<AiTaskOperation> operationsOf(String messageId) => operations
+      .where((operation) => operation.messageId == messageId)
+      .toList(growable: false);
+
   ChatState copyWith({
     List<ChatMessage>? messages,
     List<ChatSession>? sessions,
+    List<AiTaskOperation>? operations,
     String? Function()? sessionId,
     bool? isGenerating,
     String? Function()? errorMessage,
     String? Function()? activeTool,
     String? Function()? streamingMessageId,
+    String? Function()? noticeMessage,
+    String? Function()? executingOperationId,
     bool? configured,
     bool? privacyAccepted,
     bool? isLoading,
@@ -59,6 +79,7 @@ class ChatState {
     return ChatState(
       messages: messages ?? this.messages,
       sessions: sessions ?? this.sessions,
+      operations: operations ?? this.operations,
       sessionId: sessionId != null ? sessionId() : this.sessionId,
       isGenerating: isGenerating ?? this.isGenerating,
       errorMessage: errorMessage != null ? errorMessage() : this.errorMessage,
@@ -66,6 +87,12 @@ class ChatState {
       streamingMessageId: streamingMessageId != null
           ? streamingMessageId()
           : this.streamingMessageId,
+      noticeMessage: noticeMessage != null
+          ? noticeMessage()
+          : this.noticeMessage,
+      executingOperationId: executingOperationId != null
+          ? executingOperationId()
+          : this.executingOperationId,
       configured: configured ?? this.configured,
       privacyAccepted: privacyAccepted ?? this.privacyAccepted,
       isLoading: isLoading ?? this.isLoading,
@@ -95,11 +122,17 @@ class ChatNotifier extends Notifier<ChatState> {
 
     List<ChatSession> sessions = const <ChatSession>[];
     List<ChatMessage> messages = const <ChatMessage>[];
+    List<AiTaskOperation> operations = const <AiTaskOperation>[];
+    String? activeSessionId;
     try {
       final dao = ref.read(chatDaoProvider);
       sessions = await dao.listSessions();
       if (sessions.isNotEmpty) {
-        messages = await dao.listMessages(sessions.first.id);
+        activeSessionId = sessions.first.id;
+        messages = await dao.listMessages(activeSessionId);
+        operations = await ref
+            .read(aiTaskOperationServiceProvider)
+            .listForSession(activeSessionId);
       }
     } on Object catch (error, stackTrace) {
       LoggerUtils.e('加载会话失败', error: error, stackTrace: stackTrace);
@@ -110,8 +143,9 @@ class ChatNotifier extends Notifier<ChatState> {
       configured: configured,
       privacyAccepted: privacyAccepted,
       sessions: sessions,
-      sessionId: () => sessions.isEmpty ? null : sessions.first.id,
+      sessionId: () => activeSessionId,
       messages: messages,
+      operations: operations,
       isLoading: false,
     );
   }
@@ -138,6 +172,7 @@ class ChatNotifier extends Notifier<ChatState> {
     state = state.copyWith(
       sessionId: () => null,
       messages: const <ChatMessage>[],
+      operations: const <AiTaskOperation>[],
       errorMessage: () => null,
       activeTool: () => null,
     );
@@ -148,10 +183,14 @@ class ChatNotifier extends Notifier<ChatState> {
     try {
       final dao = ref.read(chatDaoProvider);
       final messages = await dao.listMessages(id);
+      final operations = await ref
+          .read(aiTaskOperationServiceProvider)
+          .listForSession(id);
       if (!ref.mounted) return;
       state = state.copyWith(
         sessionId: () => id,
         messages: messages,
+        operations: operations,
         errorMessage: () => null,
       );
     } on Object catch (error) {
@@ -168,6 +207,7 @@ class ChatNotifier extends Notifier<ChatState> {
         sessions: sessions,
         sessionId: () => null,
         messages: const <ChatMessage>[],
+        operations: const <AiTaskOperation>[],
       );
     } else {
       state = state.copyWith(sessions: sessions);
@@ -244,6 +284,7 @@ class ChatNotifier extends Notifier<ChatState> {
 
     _cancelToken = CancelToken();
     final timezone = ref.read(timezoneServiceProvider);
+    final categorySummary = await _buildCategorySummary();
 
     try {
       final reply = await ref
@@ -255,9 +296,12 @@ class ChatNotifier extends Notifier<ChatState> {
               now: DateTime.now(),
               weekday: DateTimeUtils.weekdayLabel(DateTime.now().weekday),
               timezone: timezone.name,
+              categorySummary: categorySummary,
             ),
             history: history,
             userMessage: content,
+            sessionId: sessionId,
+            messageId: assistantMessage.id,
             onDelta: (delta) => _appendDelta(assistantMessage.id, delta),
             onToolCall: _onToolCall,
             cancelToken: _cancelToken,
@@ -272,8 +316,12 @@ class ChatNotifier extends Notifier<ChatState> {
       await dao.updateMessage(finished);
       await dao.touchSession(sessionId, at: DateTime.now());
       _replaceMessage(finished);
+      final operations = await ref
+          .read(aiTaskOperationServiceProvider)
+          .listForSession(sessionId);
       if (!ref.mounted) return;
       state = state.copyWith(
+        operations: operations,
         isGenerating: false,
         activeTool: () => null,
         streamingMessageId: () => null,
@@ -354,6 +402,82 @@ class ChatNotifier extends Notifier<ChatState> {
     await regenerate();
   }
 
+  // -------------------------------------------------------------- 操作计划
+
+  /// 用户在卡片上点击确认后执行。
+  Future<void> executeOperation(AiTaskOperation operation) async {
+    if (state.executingOperationId != null) return;
+    state = state.copyWith(
+      executingOperationId: () => operation.id,
+      errorMessage: () => null,
+    );
+    try {
+      final result = await ref
+          .read(aiTaskOperationServiceProvider)
+          .execute(operation);
+      final message = result.resultPayload?['message'];
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        noticeMessage: () => message is String ? message : '操作已执行',
+      );
+    } on AppException catch (error) {
+      if (!ref.mounted) return;
+      state = state.copyWith(errorMessage: () => error.message);
+    } on Object {
+      if (!ref.mounted) return;
+      state = state.copyWith(errorMessage: () => '操作执行失败，请稍后重试');
+    } finally {
+      await _reloadOperations();
+      if (ref.mounted) {
+        state = state.copyWith(executingOperationId: () => null);
+      }
+    }
+  }
+
+  /// 取消尚未执行的操作计划。
+  Future<void> cancelOperation(AiTaskOperation operation) async {
+    try {
+      await ref.read(aiTaskOperationServiceProvider).cancel(operation);
+    } on AppException catch (error) {
+      if (!ref.mounted) return;
+      state = state.copyWith(errorMessage: () => error.message);
+    }
+    await _reloadOperations();
+  }
+
+  Future<void> _reloadOperations() async {
+    final sessionId = state.sessionId;
+    if (sessionId == null) return;
+    try {
+      final operations = await ref
+          .read(aiTaskOperationServiceProvider)
+          .listForSession(sessionId);
+      if (!ref.mounted) return;
+      state = state.copyWith(operations: operations);
+    } on Object catch (error) {
+      LoggerUtils.w('刷新 AI 操作计划失败：$error');
+    }
+  }
+
+  Future<String?> _buildCategorySummary() async {
+    try {
+      final categories = await ref
+          .read(localTaskQueryServiceProvider)
+          .categories();
+      if (categories.isEmpty) return null;
+      final buffer = StringBuffer();
+      for (final item in categories) {
+        buffer.writeln(
+          '- ${item['name']}（id=${item['category_id']}）：${item['strategy_label']}',
+        );
+      }
+      return buffer.toString();
+    } on Object catch (error) {
+      LoggerUtils.w('构建分类摘要失败：$error');
+      return null;
+    }
+  }
+
   // -------------------------------------------------------------- 内部方法
 
   void _appendDelta(String messageId, String delta) {
@@ -406,6 +530,27 @@ class ChatNotifier extends Notifier<ChatState> {
         return '正在统计任务完成情况…';
       case AiToolRegistry.getPlannedRecurringTasks:
         return '正在推算周期任务计划…';
+      case AiToolRegistry.getTaskDetails:
+        return '正在查询任务详情…';
+      case AiToolRegistry.getTaskCategories:
+      case AiToolRegistry.getCategoryDetails:
+      case AiToolRegistry.getCategoryDefaultReminder:
+        return '正在查询任务分类…';
+      case AiToolRegistry.prepareCreateTask:
+      case AiToolRegistry.prepareBatchCreateTasks:
+        return '正在准备新增任务计划…';
+      case AiToolRegistry.prepareUpdateTask:
+        return '正在准备修改任务计划…';
+      case AiToolRegistry.prepareDeleteTask:
+      case AiToolRegistry.prepareBatchDeleteTasks:
+        return '正在准备删除任务计划…';
+      case AiToolRegistry.prepareCompleteTask:
+        return '正在准备完成操作…';
+      case AiToolRegistry.prepareSnoozeTask:
+        return '正在准备延迟操作…';
+      case AiToolRegistry.prepareCreateNextTask:
+      case AiToolRegistry.prepareCompleteAndCreateNext:
+        return '正在准备下次待办计划…';
       default:
         return AppStrings.queryingTasks;
     }

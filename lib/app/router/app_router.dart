@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../../features/ai_assistant/presentation/pages/ai_settings_page.dart';
 import '../../features/ai_assistant/presentation/pages/assistant_page.dart';
 import '../../features/home/presentation/pages/pending_tasks_page.dart';
+import '../../features/settings/presentation/pages/category_edit_page.dart';
+import '../../features/settings/presentation/pages/category_manage_page.dart';
 import '../../features/settings/presentation/pages/settings_page.dart';
 import '../../features/tasks/presentation/pages/all_tasks_page.dart';
 import '../../features/tasks/presentation/pages/task_detail_page.dart';
@@ -87,6 +89,22 @@ class AppRouter {
           path: RoutePath.aiSettings,
           parentNavigatorKey: rootNavigatorKey,
           builder: (context, state) => const AiSettingsPage(),
+        ),
+        GoRoute(
+          path: RoutePath.categories,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const CategoryManagePage(),
+        ),
+        GoRoute(
+          path: RoutePath.categoryNew,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const CategoryEditPage(),
+        ),
+        GoRoute(
+          path: '/settings/categories/:id',
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) =>
+              CategoryEditPage(categoryId: state.pathParameters['id']),
         ),
       ],
       errorBuilder: (context, state) => Scaffold(

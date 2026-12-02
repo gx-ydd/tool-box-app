@@ -134,6 +134,17 @@ class SettingsPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
+          const _SectionLabel('任务分类'),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.category_outlined),
+              title: const Text('任务分类管理'),
+              subtitle: const Text('维护分类、图标与默认提醒策略'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.push(RoutePath.categories),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
           const _SectionLabel(AppStrings.aiService),
           Card(
             child: ListTile(

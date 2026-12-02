@@ -9,12 +9,14 @@ import '../../../../core/constants/app_strings.dart';
 import '../../../../core/utils/date_time_utils.dart';
 import '../../../../core/widgets/app_states.dart';
 import '../../data/models/task_action_log.dart';
+import '../../data/models/task_category.dart';
 import '../../data/models/task_definition.dart';
 import '../../data/models/task_instance.dart';
+import '../widgets/category_icon.dart';
 import '../widgets/task_actions.dart';
 import '../widgets/task_status_chip.dart';
 
-/// 任务详情页：展示基本信息、状态、时间与操作记录。
+/// 任务详情页：展示基本信息、分类、时间、关联链与操作记录。
 class TaskDetailPage extends ConsumerStatefulWidget {
   const TaskDetailPage({
     super.key,
@@ -34,7 +36,10 @@ class TaskDetailPage extends ConsumerStatefulWidget {
 class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
   TaskInstance? _instance;
   TaskDefinition? _definition;
+  TaskCategory? _category;
   List<TaskActionLog> _logs = const <TaskActionLog>[];
+  List<({TaskDefinition task, TaskInstance? instance})> _chain =
+      const <({TaskDefinition task, TaskInstance? instance})>[];
   bool _loading = true;
   String? _error;
   bool _autoSnoozeHandled = false;
@@ -64,11 +69,34 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
       }
       final definition = await repository.findDefinition(instance.taskId);
       final logs = await repository.actionLogs(instance.id);
+      final category = await ref
+          .read(taskCategoryRepositoryProvider)
+          .find(instance.categoryId);
+
+      final chain = <({TaskDefinition task, TaskInstance? instance})>[];
+      if (definition != null) {
+        final chainTasks = await ref
+            .read(taskGenerationServiceProvider)
+            .chainOf(definition);
+        final instances = await repository.instancesOfTasks(
+          chainTasks.map((task) => task.id).toList(growable: false),
+        );
+        final firstByTask = <String, TaskInstance>{};
+        for (final item in instances) {
+          firstByTask.putIfAbsent(item.taskId, () => item);
+        }
+        for (final task in chainTasks) {
+          chain.add((task: task, instance: firstByTask[task.id]));
+        }
+      }
+
       if (!mounted) return;
       setState(() {
         _instance = instance;
         _definition = definition;
+        _category = category;
         _logs = logs;
+        _chain = chain;
         _loading = false;
       });
       _maybeAutoSnooze();
@@ -106,6 +134,15 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
               tooltip: AppStrings.more,
               onSelected: _handleMenu,
               itemBuilder: (context) => <PopupMenuEntry<String>>[
+                const PopupMenuItem<String>(
+                  value: 'generateNext',
+                  child: Text('生成下次待办'),
+                ),
+                if (instance.isOpen)
+                  const PopupMenuItem<String>(
+                    value: 'completeAndGenerate',
+                    child: Text('完成并生成下次待办'),
+                  ),
                 if (instance.repeatType.isRecurring)
                   const PopupMenuItem<String>(
                     value: 'stopRepeat',
@@ -121,7 +158,7 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
         ],
       ),
       body: _buildBody(),
-      bottomNavigationBar: instance == null || !instance.isOpen
+      bottomNavigationBar: instance == null
           ? null
           : SafeArea(
               child: Padding(
@@ -131,28 +168,34 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
                   AppSpacing.lg,
                   AppSpacing.md,
                 ),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _snooze,
-                        icon: const Icon(Icons.snooze_rounded, size: 18),
-                        label: const Text(AppStrings.snoozeTitle),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(48),
-                        ),
+                child: instance.isOpen
+                    ? Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _snooze,
+                              icon: const Icon(Icons.snooze_rounded, size: 18),
+                              label: const Text(AppStrings.snoozeTitle),
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size.fromHeight(48),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.md),
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: _complete,
+                              icon: const Icon(Icons.check_rounded, size: 18),
+                              label: const Text(AppStrings.done),
+                            ),
+                          ),
+                        ],
+                      )
+                    : FilledButton.icon(
+                        onPressed: _generateNext,
+                        icon: const Icon(Icons.autorenew_rounded, size: 18),
+                        label: const Text('生成下次待办'),
                       ),
-                    ),
-                    const SizedBox(width: AppSpacing.md),
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: _complete,
-                        icon: const Icon(Icons.check_rounded, size: 18),
-                        label: const Text(AppStrings.done),
-                      ),
-                    ),
-                  ],
-                ),
               ),
             ),
     );
@@ -163,6 +206,7 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
     if (_error != null) return ErrorState(message: _error!, onRetry: _load);
 
     final instance = _instance!;
+    final definition = _definition;
     final theme = Theme.of(context);
 
     return RefreshIndicator(
@@ -184,6 +228,12 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
                 children: <Widget>[
                   Row(
                     children: <Widget>[
+                      CategoryChip.of(
+                        _category,
+                        dense: true,
+                        fallbackName: instance.categoryLabel,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
                       TaskStatusChip(
                         status: instance.status,
                         isOverdue: instance.isOverdue(),
@@ -199,7 +249,7 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
                             ),
                             const SizedBox(width: 2),
                             Text(
-                              _definition?.repeatLabel ??
+                              definition?.repeatLabel ??
                                   instance.repeatType.label,
                               style: theme.textTheme.labelSmall?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
@@ -239,6 +289,16 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
                 label: AppStrings.remindTimeLabel,
                 value: DateTimeUtils.formatDateTime(instance.reminderAt),
               ),
+              if (instance.expiresAt != null)
+                _InfoRow(
+                  label: '实际到期',
+                  value: DateTimeUtils.formatDate(instance.expiresAt!),
+                ),
+              if (definition?.advanceReminderDays != null)
+                _InfoRow(
+                  label: '提前提醒',
+                  value: '${definition!.advanceReminderDays} 天',
+                ),
               _InfoRow(
                 label: AppStrings.statusLabel,
                 value: instance.isOverdue()
@@ -261,6 +321,53 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
                 ),
             ],
           ),
+          if (_chain.length > 1) ...<Widget>[
+            const SizedBox(height: AppSpacing.xl),
+            Text('任务关联', style: theme.textTheme.titleSmall),
+            const SizedBox(height: AppSpacing.sm),
+            Card(
+              child: Column(
+                children: <Widget>[
+                  for (var index = 0; index < _chain.length; index++)
+                    ListTile(
+                      dense: true,
+                      leading: CircleAvatar(
+                        radius: 14,
+                        child: Text(
+                          '${index + 1}',
+                          style: theme.textTheme.labelSmall,
+                        ),
+                      ),
+                      title: Text(
+                        _chain[index].task.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        _chain[index].instance == null
+                            ? '无执行记录'
+                            : DateTimeUtils.formatDateTime(
+                                _chain[index].instance!.reminderAt,
+                              ),
+                      ),
+                      trailing: _chain[index].task.id == definition?.id
+                          ? Text(
+                              '当前',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.primary,
+                              ),
+                            )
+                          : const Icon(Icons.chevron_right_rounded, size: 18),
+                      onTap: () {
+                        final target = _chain[index].instance;
+                        if (target == null || target.id == instance.id) return;
+                        context.push(RoutePath.taskDetailOf(target.id));
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: AppSpacing.xl),
           Text(AppStrings.actionHistory, style: theme.textTheme.titleSmall),
           const SizedBox(height: AppSpacing.sm),
@@ -305,7 +412,7 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
   Future<void> _complete() async {
     final instance = _instance;
     if (instance == null) return;
-    final ok = await TaskActions.complete(context, ref, instance);
+    final ok = await TaskActions.completeWithOptions(context, ref, instance);
     if (ok) await _load();
   }
 
@@ -313,6 +420,13 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
     final instance = _instance;
     if (instance == null) return;
     final ok = await TaskActions.snooze(context, ref, instance);
+    if (ok) await _load();
+  }
+
+  Future<void> _generateNext() async {
+    final instance = _instance;
+    if (instance == null) return;
+    final ok = await TaskActions.generateNext(context, ref, instance);
     if (ok) await _load();
   }
 
@@ -326,6 +440,15 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
   Future<void> _handleMenu(String value) async {
     final instance = _instance;
     if (instance == null) return;
+    if (value == 'generateNext') {
+      await _generateNext();
+      return;
+    }
+    if (value == 'completeAndGenerate') {
+      final ok = await TaskActions.completeAndGenerate(context, ref, instance);
+      if (ok) await _load();
+      return;
+    }
     if (value == 'stopRepeat') {
       final ok = await TaskActions.stopRepeat(context, ref, instance.taskId);
       if (ok) await _load();
@@ -454,6 +577,10 @@ class _LogTile extends StatelessWidget {
         return Icons.stop_circle_outlined;
       case TaskActionType.deleted:
         return Icons.delete_outline_rounded;
+      case TaskActionType.nextTaskCreated:
+        return Icons.autorenew_rounded;
+      case TaskActionType.completedWithNext:
+        return Icons.playlist_add_check_circle_outlined;
       case TaskActionType.notificationFailed:
         return Icons.notifications_off_outlined;
       case TaskActionType.notificationRestored:

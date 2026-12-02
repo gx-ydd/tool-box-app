@@ -8,6 +8,7 @@ import '../../../../core/widgets/app_dialogs.dart';
 import '../../data/models/snooze_option.dart';
 import '../../data/models/task_instance.dart';
 import '../providers/task_list_providers.dart';
+import 'generate_next_task_sheet.dart';
 
 /// 延迟提醒选项面板。
 Future<SnoozeOption?> showSnoozeSheet(BuildContext context) {
@@ -82,6 +83,107 @@ class TaskActions {
       }
       return false;
     }
+  }
+
+  /// 完成确认：可选择仅完成，或完成并生成下次待办。
+  static Future<bool> completeWithOptions(
+    BuildContext context,
+    WidgetRef ref,
+    TaskInstance instance,
+  ) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.xl,
+                  0,
+                  AppSpacing.xl,
+                  AppSpacing.sm,
+                ),
+                child: Text('处理运维任务', style: theme.textTheme.titleMedium),
+              ),
+              ListTile(
+                leading: const Icon(Icons.check_circle_outline_rounded),
+                title: const Text('仅标记完成'),
+                subtitle: const Text('本次任务结束，不生成新的待办'),
+                onTap: () => Navigator.of(sheetContext).pop('complete'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.autorenew_rounded),
+                title: const Text('完成并生成下次待办'),
+                subtitle: const Text('按分类策略自动安排下一次提醒'),
+                onTap: () => Navigator.of(sheetContext).pop('next'),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+            ],
+          ),
+        );
+      },
+    );
+    if (choice == null) return false;
+    if (!context.mounted) return false;
+    if (choice == 'next') {
+      return completeAndGenerate(context, ref, instance);
+    }
+    return complete(context, ref, instance);
+  }
+
+  /// 完成并生成下次待办。
+  static Future<bool> completeAndGenerate(
+    BuildContext context,
+    WidgetRef ref,
+    TaskInstance instance,
+  ) async {
+    final result = await showGenerateNextSheet(
+      context,
+      ref,
+      instance: instance,
+      completeSource: true,
+    );
+    if (result == null) return false;
+    if (context.mounted) {
+      showAppSnack(
+        context,
+        '已生成下次待办，将于 ${_formatAt(result.instance.reminderAt)} 提醒。',
+      );
+    }
+    return true;
+  }
+
+  /// 生成下次待办（不改变原任务状态）。
+  static Future<bool> generateNext(
+    BuildContext context,
+    WidgetRef ref,
+    TaskInstance instance,
+  ) async {
+    final result = await showGenerateNextSheet(
+      context,
+      ref,
+      instance: instance,
+      completeSource: false,
+    );
+    if (result == null) return false;
+    if (context.mounted) {
+      showAppSnack(
+        context,
+        '已生成下次待办，将于 ${_formatAt(result.instance.reminderAt)} 提醒。',
+      );
+    }
+    return true;
+  }
+
+  static String _formatAt(DateTime value) {
+    final local = value.toLocal();
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '${local.year} 年 ${local.month} 月 ${local.day} 日 $hour:$minute';
   }
 
   /// 延迟提醒。

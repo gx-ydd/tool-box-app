@@ -9,10 +9,12 @@ import '../../../../app/theme/app_theme.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../../../../core/widgets/app_states.dart';
+import '../../data/models/ai_task_operation.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/chat_session.dart';
 import '../../domain/ai_prompts.dart';
 import '../providers/chat_providers.dart';
+import '../widgets/ai_operation_card.dart';
 
 /// Tab 3：AI 助手对话页。
 ///
@@ -82,6 +84,10 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
       if (next.errorMessage != null &&
           next.errorMessage != previous?.errorMessage) {
         showAppSnack(context, next.errorMessage!, isError: true);
+      }
+      if (next.noticeMessage != null &&
+          next.noticeMessage != previous?.noticeMessage) {
+        showAppSnack(context, next.noticeMessage!);
       }
     });
 
@@ -221,15 +227,35 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
       itemBuilder: (context, index) {
         final message = state.messages[index];
         final isLast = index == state.messages.length - 1;
+        final operations = message.isUser
+            ? const <AiTaskOperation>[]
+            : state.operationsOf(message.id);
         return Padding(
           padding: const EdgeInsets.only(bottom: AppSpacing.md),
-          child: _MessageBubble(
-            message: message,
-            isStreaming: state.streamingMessageId == message.id,
-            isLast: isLast,
-            onCopy: () => _copy(message.content),
-            onRegenerate: () => ref.read(chatProvider.notifier).regenerate(),
-            onRetry: () => ref.read(chatProvider.notifier).retryLast(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _MessageBubble(
+                message: message,
+                isStreaming: state.streamingMessageId == message.id,
+                isLast: isLast,
+                onCopy: () => _copy(message.content),
+                onRegenerate: () =>
+                    ref.read(chatProvider.notifier).regenerate(),
+                onRetry: () => ref.read(chatProvider.notifier).retryLast(),
+              ),
+              for (final operation in operations)
+                AiOperationCard(
+                  operation: operation,
+                  executing: state.executingOperationId == operation.id,
+                  onConfirm: () => ref
+                      .read(chatProvider.notifier)
+                      .executeOperation(operation),
+                  onCancel: () => ref
+                      .read(chatProvider.notifier)
+                      .cancelOperation(operation),
+                ),
+            ],
           ),
         );
       },

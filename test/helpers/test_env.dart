@@ -5,12 +5,22 @@ import 'package:zodiac/core/exceptions/app_exception.dart';
 import 'package:zodiac/core/services/notification_service.dart';
 import 'package:zodiac/core/services/timezone_service.dart';
 import 'package:zodiac/features/tasks/data/dao/task_action_log_dao.dart';
+import 'package:zodiac/features/tasks/data/dao/task_category_dao.dart';
 import 'package:zodiac/features/tasks/data/dao/task_dao.dart';
 import 'package:zodiac/features/tasks/data/dao/task_instance_dao.dart';
+import 'package:zodiac/features/tasks/data/repositories/task_category_repository.dart';
 import 'package:zodiac/features/tasks/data/repositories/task_repository.dart';
 import 'package:zodiac/features/tasks/domain/services/recurrence_service.dart';
 import 'package:zodiac/features/tasks/domain/services/reminder_scheduler.dart';
+import 'package:zodiac/features/tasks/domain/services/reminder_strategy_service.dart';
+import 'package:zodiac/features/tasks/domain/services/task_category_service.dart';
+import 'package:zodiac/features/tasks/domain/services/task_generation_service.dart';
 import 'package:zodiac/features/tasks/domain/services/task_service.dart';
+import 'package:zodiac/features/ai_assistant/data/dao/ai_task_operation_dao.dart';
+import 'package:zodiac/features/ai_assistant/domain/services/ai_operation_executor.dart';
+import 'package:zodiac/features/ai_assistant/domain/services/ai_operation_validator.dart';
+import 'package:zodiac/features/ai_assistant/domain/services/ai_task_operation_service.dart';
+import 'package:zodiac/features/tasks/domain/services/task_change_notifier.dart';
 
 /// 测试用通知服务：只记录调度结果，不访问平台通道。
 class FakeNotificationService extends NotificationService {
@@ -59,22 +69,43 @@ class TestEnv {
     required this.taskDao,
     required this.instanceDao,
     required this.logDao,
+    required this.categoryDao,
+    required this.categoryService,
+    required this.categoryRepository,
+    required this.reminderStrategy,
+    required this.generationService,
     required this.notifications,
     required this.timezoneService,
     required this.service,
     required this.repository,
+    required this.aiOperationDao,
+    required this.aiOperationValidator,
+    required this.aiOperationExecutor,
+    required this.aiOperationService,
+    required this.changeNotifier,
   });
 
   final AppDatabase database;
   final TaskDao taskDao;
   final TaskInstanceDao instanceDao;
   final TaskActionLogDao logDao;
+  final TaskCategoryDao categoryDao;
+  final TaskCategoryService categoryService;
+  final TaskCategoryRepository categoryRepository;
+  final ReminderStrategyService reminderStrategy;
+  final TaskGenerationService generationService;
   final FakeNotificationService notifications;
   final TimezoneService timezoneService;
   final TaskService service;
   final TaskRepository repository;
+  final AiTaskOperationDao aiOperationDao;
+  final AiOperationValidator aiOperationValidator;
+  final AiOperationExecutor aiOperationExecutor;
+  final AiTaskOperationService aiOperationService;
+  final TaskChangeNotifier changeNotifier;
 
   Future<void> dispose() async {
+    changeNotifier.dispose();
     await database.close();
   }
 }
@@ -94,8 +125,17 @@ Future<TestEnv> createTestEnv() async {
   final taskDao = TaskDao(database.db);
   final instanceDao = TaskInstanceDao(database.db);
   final logDao = TaskActionLogDao(database.db);
+  final categoryDao = TaskCategoryDao(database.db);
+  final categoryService = TaskCategoryService(dao: categoryDao);
+  await categoryService.ensureSeeded();
+  const reminderStrategy = ReminderStrategyService();
   final notifications = FakeNotificationService(
     timezoneService: timezoneService,
+  );
+  final reminderScheduler = ReminderScheduler(
+    instanceDao: instanceDao,
+    logDao: logDao,
+    notificationService: notifications,
   );
 
   final service = TaskService(
@@ -104,11 +144,19 @@ Future<TestEnv> createTestEnv() async {
     instanceDao: instanceDao,
     logDao: logDao,
     recurrenceService: const RecurrenceService(),
-    reminderScheduler: ReminderScheduler(
-      instanceDao: instanceDao,
-      logDao: logDao,
-      notificationService: notifications,
-    ),
+    reminderScheduler: reminderScheduler,
+    timezoneService: timezoneService,
+    categoryService: categoryService,
+  );
+
+  final generationService = TaskGenerationService(
+    database: database,
+    taskDao: taskDao,
+    instanceDao: instanceDao,
+    logDao: logDao,
+    reminderScheduler: reminderScheduler,
+    categoryService: categoryService,
+    reminderStrategy: reminderStrategy,
     timezoneService: timezoneService,
   );
 
@@ -118,14 +166,49 @@ Future<TestEnv> createTestEnv() async {
     logDao: logDao,
   );
 
+  final changeNotifier = TaskChangeNotifier();
+  final aiOperationDao = AiTaskOperationDao(database.db);
+  final aiOperationValidator = AiOperationValidator(
+    repository: repository,
+    categoryService: categoryService,
+    reminderStrategy: reminderStrategy,
+  );
+  final aiOperationExecutor = AiOperationExecutor(
+    database: database,
+    taskService: service,
+    generationService: generationService,
+    repository: repository,
+    categoryService: categoryService,
+    taskDao: taskDao,
+    instanceDao: instanceDao,
+    logDao: logDao,
+    reminderScheduler: reminderScheduler,
+    changeNotifier: changeNotifier,
+    timezoneService: timezoneService,
+  );
+  final aiOperationService = AiTaskOperationService(
+    dao: aiOperationDao,
+    executor: aiOperationExecutor,
+  );
+
   return TestEnv(
     database: database,
     taskDao: taskDao,
     instanceDao: instanceDao,
     logDao: logDao,
+    categoryDao: categoryDao,
+    categoryService: categoryService,
+    categoryRepository: TaskCategoryRepository(dao: categoryDao),
+    reminderStrategy: reminderStrategy,
+    generationService: generationService,
     notifications: notifications,
     timezoneService: timezoneService,
     service: service,
     repository: repository,
+    aiOperationDao: aiOperationDao,
+    aiOperationValidator: aiOperationValidator,
+    aiOperationExecutor: aiOperationExecutor,
+    aiOperationService: aiOperationService,
+    changeNotifier: changeNotifier,
   );
 }

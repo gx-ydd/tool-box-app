@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../app/providers/app_providers.dart';
 import '../../../../app/router/route_path.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/constants/app_strings.dart';
@@ -9,9 +10,11 @@ import '../../../../core/utils/date_time_utils.dart';
 import '../../../../core/utils/debounce_utils.dart';
 import '../../../../core/widgets/app_states.dart';
 import '../../data/models/repeat_type.dart';
+import '../../data/models/task_category.dart';
 import '../../data/models/task_instance.dart';
 import '../../data/models/task_query.dart';
 import '../providers/task_list_providers.dart';
+import '../widgets/task_actions.dart';
 import '../widgets/task_card.dart';
 
 /// Tab 2：全部任务（含历史记录）。
@@ -57,11 +60,29 @@ class _AllTasksPageState extends ConsumerState<AllTasksPage> {
   Widget build(BuildContext context) {
     final state = ref.watch(allTasksProvider);
     final filterCount = _activeFilterCount(state.query);
+    final categories =
+        ref.watch(taskCategoriesProvider).value ?? const <TaskCategory>[];
+    final categoryMap = <String, TaskCategory>{
+      for (final category in categories) category.id: category,
+    };
 
     return Scaffold(
       appBar: AppBar(
         title: const Text(AppStrings.allTasksTitle),
         actions: <Widget>[
+          IconButton(
+            tooltip: '刷新',
+            onPressed: state.isRefreshing || state.isLoading
+                ? null
+                : () => ref.read(allTasksProvider.notifier).refresh(),
+            icon: state.isRefreshing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded),
+          ),
           IconButton(
             tooltip: AppStrings.filterStatus,
             onPressed: () => _openFilterSheet(context),
@@ -142,7 +163,7 @@ class _AllTasksPageState extends ConsumerState<AllTasksPage> {
           Expanded(
             child: RefreshIndicator(
               onRefresh: () => ref.read(allTasksProvider.notifier).refresh(),
-              child: _buildList(context, state),
+              child: _buildList(context, state, categoryMap),
             ),
           ),
         ],
@@ -150,7 +171,11 @@ class _AllTasksPageState extends ConsumerState<AllTasksPage> {
     );
   }
 
-  Widget _buildList(BuildContext context, AllTasksState state) {
+  Widget _buildList(
+    BuildContext context,
+    AllTasksState state,
+    Map<String, TaskCategory> categories,
+  ) {
     if (state.isLoading && state.items.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -206,8 +231,14 @@ class _AllTasksPageState extends ConsumerState<AllTasksPage> {
         final TaskInstance instance = state.items[index];
         return TaskCard(
           instance: instance,
+          category: categories[instance.categoryId],
           showQuickActions: false,
           onTap: () => context.push(RoutePath.taskDetailOf(instance.id)),
+          onGenerateNext: () =>
+              TaskActions.generateNext(context, ref, instance),
+          onCompleteAndGenerate: instance.isOpen
+              ? () => TaskActions.completeAndGenerate(context, ref, instance)
+              : null,
         );
       },
     );
@@ -276,6 +307,7 @@ class _AllTasksPageState extends ConsumerState<AllTasksPage> {
   int _activeFilterCount(TaskQuery query) {
     var count = 0;
     if (query.statuses.isNotEmpty) count++;
+    if (query.categoryIds.isNotEmpty) count++;
     if (query.from != null || query.to != null) count++;
     if (query.repeatType != null) count++;
     if (query.sort != TaskSort.scheduledDesc) count++;
@@ -286,6 +318,9 @@ class _AllTasksPageState extends ConsumerState<AllTasksPage> {
     final parts = <String>[];
     if (query.statuses.isNotEmpty) {
       parts.add('状态：${query.statuses.map((status) => status.label).join('、')}');
+    }
+    if (query.categoryIds.isNotEmpty) {
+      parts.add('分类：${query.categoryIds.length} 项');
     }
     if (query.from != null && query.to != null) {
       parts.add(
@@ -313,6 +348,7 @@ class _FilterSheet extends ConsumerStatefulWidget {
 
 class _FilterSheetState extends ConsumerState<_FilterSheet> {
   late Set<TaskStatus> _statuses;
+  late Set<String> _categoryIds;
   late DateTime? _from;
   late DateTime? _to;
   late RepeatType? _repeatType;
@@ -323,6 +359,7 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
     super.initState();
     final query = ref.read(allTasksProvider).query;
     _statuses = Set<TaskStatus>.from(query.statuses);
+    _categoryIds = Set<String>.from(query.categoryIds);
     _from = query.from;
     _to = query.to;
     _repeatType = query.repeatType;
@@ -332,6 +369,8 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final categories =
+        ref.watch(taskCategoriesProvider).value ?? const <TaskCategory>[];
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.only(
@@ -356,6 +395,7 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
                     onPressed: () {
                       setState(() {
                         _statuses = <TaskStatus>{};
+                        _categoryIds = <String>{};
                         _from = null;
                         _to = null;
                         _repeatType = null;
@@ -379,6 +419,29 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
                             _statuses.add(status);
                           } else {
                             _statuses.remove(status);
+                          }
+                        });
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              Text('任务分类', style: theme.textTheme.titleSmall),
+              const SizedBox(height: AppSpacing.sm),
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.xs,
+                children: <Widget>[
+                  for (final category in categories)
+                    FilterChip(
+                      label: Text(category.name),
+                      selected: _categoryIds.contains(category.id),
+                      onSelected: (selected) {
+                        setState(() {
+                          if (selected) {
+                            _categoryIds.add(category.id);
+                          } else {
+                            _categoryIds.remove(category.id);
                           }
                         });
                       },
@@ -460,6 +523,7 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
                       .read(allTasksProvider.notifier)
                       .applyFilters(
                         statuses: _statuses,
+                        categoryIds: _categoryIds,
                         from: _from,
                         to: _to,
                         repeatType: _repeatType,

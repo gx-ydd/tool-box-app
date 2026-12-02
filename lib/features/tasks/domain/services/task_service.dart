@@ -11,10 +11,12 @@ import '../../data/dao/task_instance_dao.dart';
 import '../../data/models/repeat_type.dart';
 import '../../data/models/snooze_option.dart';
 import '../../data/models/task_action_log.dart';
+import '../../data/models/task_category.dart';
 import '../../data/models/task_definition.dart';
 import '../../data/models/task_instance.dart';
 import 'recurrence_service.dart';
 import 'reminder_scheduler.dart';
+import 'task_category_service.dart';
 
 /// 任务业务服务：负责任务的创建、修改、完成、延迟、删除与周期记录生成。
 ///
@@ -31,13 +33,15 @@ class TaskService {
     required RecurrenceService recurrenceService,
     required ReminderScheduler reminderScheduler,
     required TimezoneService timezoneService,
+    required TaskCategoryService categoryService,
   }) : _database = database,
        _taskDao = taskDao,
        _instanceDao = instanceDao,
        _logDao = logDao,
        _recurrenceService = recurrenceService,
        _reminderScheduler = reminderScheduler,
-       _timezoneService = timezoneService;
+       _timezoneService = timezoneService,
+       _categoryService = categoryService;
 
   final AppDatabase _database;
   final TaskDao _taskDao;
@@ -46,6 +50,7 @@ class TaskService {
   final RecurrenceService _recurrenceService;
   final ReminderScheduler _reminderScheduler;
   final TimezoneService _timezoneService;
+  final TaskCategoryService _categoryService;
 
   // ---------------------------------------------------------------- 创建任务
 
@@ -56,21 +61,32 @@ class TaskService {
     required DateTime reminderAt,
     required RepeatType repeatType,
     RepeatRule? repeatRule,
+    String categoryId = TaskCategory.otherId,
+    DateTime? expiresAt,
+    int? advanceReminderDays,
   }) async {
     final normalizedTitle = title.trim();
     _validateTitle(normalizedTitle);
     _validateFutureReminder(reminderAt);
     _validateRepeatRule(repeatType, repeatRule);
+    _validateExpiry(expiresAt, advanceReminderDays);
 
+    final category = await _categoryService.requireEnabled(categoryId);
     final now = DateTime.now();
+    final taskId = IdUtils.next();
     final definition = TaskDefinition(
-      id: IdUtils.next(),
+      id: taskId,
       title: normalizedTitle,
       description: _normalizeDescription(description),
+      categoryId: category.id,
       repeatType: repeatType,
       repeatRule: repeatType.isRecurring ? repeatRule : null,
       initialReminderAt: reminderAt.toUtc(),
       timezone: _timezoneService.name,
+      expiresAt: expiresAt?.toUtc(),
+      advanceReminderDays: advanceReminderDays,
+      taskChainId: taskId,
+      generationIndex: 0,
       isActive: true,
       createdAt: now,
       updatedAt: now,
@@ -80,6 +96,7 @@ class TaskService {
       definition,
       definition.initialReminderAt,
       now,
+      categoryName: category.name,
     );
 
     await _database.db.transaction((txn) async {
@@ -90,7 +107,7 @@ class TaskService {
           id: IdUtils.next(),
           taskInstanceId: instance.id,
           actionType: TaskActionType.created,
-          newValue: definition.repeatLabel,
+          newValue: '${category.name}｜${definition.repeatLabel}',
           createdAt: now,
         ),
         executor: txn,
@@ -107,7 +124,7 @@ class TaskService {
   /// 修改任务定义。
   ///
   /// - 若提醒时间或周期规则发生变化：清理尚未触发的执行记录并重新滚动生成；
-  /// - 仅修改标题/描述：同步更新未完成记录的快照。
+  /// - 标题/描述/分类：同步更新未完成记录的快照，历史记录保持原样。
   Future<void> updateTask({
     required String taskId,
     required String title,
@@ -115,11 +132,22 @@ class TaskService {
     required DateTime reminderAt,
     required RepeatType repeatType,
     RepeatRule? repeatRule,
+    String? categoryId,
+    DateTime? expiresAt,
+    int? advanceReminderDays,
   }) async {
     final definition = await _requireDefinition(taskId);
     final normalizedTitle = title.trim();
     _validateTitle(normalizedTitle);
     _validateRepeatRule(repeatType, repeatRule);
+    _validateExpiry(expiresAt, advanceReminderDays);
+
+    final targetCategoryId = categoryId ?? definition.categoryId;
+    // 分类未变更时允许继续编辑已停用分类下的历史任务；变更分类时要求目标分类启用。
+    final category = targetCategoryId == definition.categoryId
+        ? (await _categoryService.find(targetCategoryId)) ??
+              await _categoryService.requireEnabled(targetCategoryId)
+        : await _categoryService.requireEnabled(targetCategoryId);
 
     final now = DateTime.now();
     final scheduleChanged =
@@ -136,9 +164,12 @@ class TaskService {
     final updatedDefinition = definition.copyWith(
       title: normalizedTitle,
       description: () => _normalizeDescription(description),
+      categoryId: category.id,
       repeatType: repeatType,
       repeatRule: () => repeatType.isRecurring ? repeatRule : null,
       initialReminderAt: reminderAt.toUtc(),
+      expiresAt: () => expiresAt?.toUtc(),
+      advanceReminderDays: () => advanceReminderDays,
       updatedAt: now,
     );
 
@@ -161,11 +192,11 @@ class TaskService {
       for (final instance in futureOpen) {
         await _reminderScheduler.cancelFor(instance);
       }
+      await _syncOpenSnapshots(updatedDefinition, category, now);
       await rollForward(taskId: taskId);
       return;
     }
 
-    // 仅更新文案：同步未完成记录的标题与描述快照。
     final openInstances = instances
         .where((item) => item.isOpen)
         .toList(growable: false);
@@ -175,6 +206,9 @@ class TaskService {
         final updated = instance.copyWith(
           titleSnapshot: normalizedTitle,
           descriptionSnapshot: () => _normalizeDescription(description),
+          categoryId: category.id,
+          categoryNameSnapshot: () => category.name,
+          expiresAt: () => _normalizeInstanceExpiry(updatedDefinition),
           updatedAt: now,
         );
         await _instanceDao.updateIn(txn, updated);
@@ -190,6 +224,32 @@ class TaskService {
             createdAt: now,
           ),
           executor: txn,
+        );
+      }
+    });
+  }
+
+  /// 同步未完成执行记录的标题、描述、分类与到期时间快照。
+  Future<void> _syncOpenSnapshots(
+    TaskDefinition definition,
+    TaskCategory category,
+    DateTime now,
+  ) async {
+    final instances = await _instanceDao.findByTask(definition.id);
+    final open = instances.where((item) => item.isOpen).toList(growable: false);
+    if (open.isEmpty) return;
+    await _database.db.transaction((txn) async {
+      for (final instance in open) {
+        await _instanceDao.updateIn(
+          txn,
+          instance.copyWith(
+            titleSnapshot: definition.title,
+            descriptionSnapshot: () => definition.description,
+            categoryId: category.id,
+            categoryNameSnapshot: () => category.name,
+            expiresAt: () => _normalizeInstanceExpiry(definition),
+            updatedAt: now,
+          ),
         );
       }
     });
@@ -268,6 +328,47 @@ class TaskService {
           actionType: TaskActionType.snoozed,
           oldValue: DateTimeUtils.formatDateTime(instance.reminderAt),
           newValue: DateTimeUtils.formatDateTime(newReminder),
+          createdAt: current,
+        ),
+        executor: txn,
+      );
+    });
+
+    await _reminderScheduler.cancelFor(instance);
+    await _reminderScheduler.scheduleFor(updated, now: current);
+  }
+
+  /// 修改某次执行记录的提醒时间（供编辑与 AI 操作复用）。
+  Future<void> rescheduleInstance(
+    String instanceId, {
+    required DateTime reminderAt,
+    DateTime? now,
+  }) async {
+    final instance = await _requireInstance(instanceId);
+    if (!instance.isOpen) {
+      throw const AppException(AppErrorType.validation, '该任务已结束，无法修改提醒时间');
+    }
+    final current = now ?? DateTime.now();
+    if (!reminderAt.isAfter(current)) {
+      throw const AppException(AppErrorType.validation, '提醒时间必须晚于当前时间');
+    }
+
+    final updated = instance.copyWith(
+      reminderAt: reminderAt.toUtc(),
+      status: TaskStatus.snoozed,
+      notificationState: NotificationState.cancelled,
+      updatedAt: current,
+    );
+
+    await _database.db.transaction((txn) async {
+      await _instanceDao.updateIn(txn, updated);
+      await _logDao.insert(
+        TaskActionLog(
+          id: IdUtils.next(),
+          taskInstanceId: instance.id,
+          actionType: TaskActionType.updated,
+          oldValue: DateTimeUtils.formatDateTime(instance.reminderAt),
+          newValue: DateTimeUtils.formatDateTime(reminderAt),
           createdAt: current,
         ),
         executor: txn,
@@ -459,6 +560,7 @@ class TaskService {
         definition,
         definition.initialReminderAt,
         now,
+        categoryName: await _categoryService.nameOf(definition.categoryId),
       );
       final inserted = await _instanceDao.insertIfAbsent(first);
       if (inserted) {
@@ -476,6 +578,7 @@ class TaskService {
     var cursor = latest.scheduledAt.toUtc();
     var created = 0;
     var guard = 0;
+    String? categoryName;
 
     while (guard < 400) {
       guard++;
@@ -497,7 +600,13 @@ class TaskService {
       );
       if (existing != null) continue;
 
-      final instance = _buildInstance(definition, cursor, now);
+      categoryName ??= await _categoryService.nameOf(definition.categoryId);
+      final instance = _buildInstance(
+        definition,
+        cursor,
+        now,
+        categoryName: categoryName,
+      );
       final inserted = await _instanceDao.insertIfAbsent(instance);
       if (!inserted) continue;
 
@@ -513,21 +622,31 @@ class TaskService {
   TaskInstance _buildInstance(
     TaskDefinition definition,
     DateTime scheduledAt,
-    DateTime createdAt,
-  ) {
+    DateTime createdAt, {
+    required String categoryName,
+  }) {
     return TaskInstance(
       id: IdUtils.next(),
       taskId: definition.id,
       titleSnapshot: definition.title,
       descriptionSnapshot: definition.description,
+      categoryId: definition.categoryId,
+      categoryNameSnapshot: categoryName,
       scheduledAt: scheduledAt.toUtc(),
       reminderAt: scheduledAt.toUtc(),
+      expiresAt: _normalizeInstanceExpiry(definition),
       status: TaskStatus.pending,
       snoozeCount: 0,
       createdAt: createdAt,
       updatedAt: createdAt,
       repeatType: definition.repeatType,
     );
+  }
+
+  /// 只有单次任务才把到期时间带入执行记录，避免周期任务错误继承同一个到期日。
+  DateTime? _normalizeInstanceExpiry(TaskDefinition definition) {
+    if (definition.isRecurring) return null;
+    return definition.expiresAt;
   }
 
   Future<TaskDefinition> _requireDefinition(String taskId) async {
@@ -571,6 +690,16 @@ class TaskService {
         AppErrorType.validation,
         repeatType == RepeatType.weekly ? '请选择星期几' : '请选择每月日期',
       );
+    }
+  }
+
+  void _validateExpiry(DateTime? expiresAt, int? advanceDays) {
+    if (advanceDays != null && (advanceDays < 0 || advanceDays > 365)) {
+      throw const AppException(AppErrorType.validation, '提前提醒天数需在 0 ~ 365 之间');
+    }
+    if (expiresAt == null) return;
+    if (expiresAt.isBefore(DateTime(2000))) {
+      throw const AppException(AppErrorType.validation, '到期时间不合法');
     }
   }
 

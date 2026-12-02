@@ -1,11 +1,14 @@
 import '../../../../core/exceptions/app_exception.dart';
 import '../../../../core/services/timezone_service.dart';
 import '../../../../core/utils/date_time_utils.dart';
+import '../../tasks/data/models/task_category.dart';
 import '../../tasks/data/models/task_definition.dart';
 import '../../tasks/data/models/task_instance.dart';
 import '../../tasks/data/models/task_query.dart';
+import '../../tasks/data/repositories/task_category_repository.dart';
 import '../../tasks/data/repositories/task_repository.dart';
 import '../../tasks/domain/services/recurrence_service.dart';
+import '../../tasks/domain/services/reminder_strategy_service.dart';
 
 /// 本地任务查询服务。
 ///
@@ -17,13 +20,19 @@ class LocalTaskQueryService {
     required TaskRepository repository,
     required RecurrenceService recurrenceService,
     required TimezoneService timezoneService,
+    required TaskCategoryRepository categoryRepository,
+    required ReminderStrategyService reminderStrategy,
   }) : _repository = repository,
        _recurrenceService = recurrenceService,
-       _timezoneService = timezoneService;
+       _timezoneService = timezoneService,
+       _categoryRepository = categoryRepository,
+       _reminderStrategy = reminderStrategy;
 
   final TaskRepository _repository;
   final RecurrenceService _recurrenceService;
   final TimezoneService _timezoneService;
+  final TaskCategoryRepository _categoryRepository;
+  final ReminderStrategyService _reminderStrategy;
 
   Future<Map<String, dynamic>> currentDateTime() async {
     final now = DateTime.now();
@@ -200,6 +209,89 @@ class LocalTaskQueryService {
     };
   }
 
+  /// 全部启用分类及默认提醒策略。
+  Future<List<Map<String, dynamic>>> categories() async {
+    final categories = await _categoryRepository.all();
+    return categories.map(_serializeCategory).toList(growable: false);
+  }
+
+  /// 单个分类详情；支持按 id 或名称查询。
+  Future<Map<String, dynamic>> categoryDetails(String idOrName) async {
+    final categories = await _categoryRepository.all();
+    final keyword = idOrName.trim();
+    final matched = categories.where(
+      (item) => item.id == keyword || item.name == keyword,
+    );
+    if (matched.isEmpty) {
+      throw AppException(AppErrorType.validation, '没有找到分类：$idOrName');
+    }
+    return _serializeCategory(matched.first);
+  }
+
+  /// 根据分类策略计算「以当前时间为基准」的默认提醒时间。
+  Future<Map<String, dynamic>> categoryDefaultReminder(String idOrName) async {
+    final details = await categoryDetails(idOrName);
+    final categories = await _categoryRepository.all();
+    final category = categories.firstWhere(
+      (item) => item.id == details['category_id'],
+    );
+    final computed = _reminderStrategy.defaultReminderAt(category);
+    return <String, dynamic>{
+      'category_id': category.id,
+      'category_name': category.name,
+      'strategy_label': category.strategyLabel,
+      'has_default_strategy': category.hasDefaultStrategy,
+      'default_reminder_at': computed == null
+          ? null
+          : DateTimeUtils.formatDateTime(computed),
+      'note': computed == null ? '该分类没有默认提醒策略，需要用户手动选择时间' : null,
+    };
+  }
+
+  /// 单条执行记录的详细字段（含分类、到期时间与任务链信息）。
+  Future<Map<String, dynamic>> taskDetails(String instanceId) async {
+    final instance = await _repository.findInstance(instanceId);
+    if (instance == null) {
+      throw const AppException(AppErrorType.validation, '任务记录不存在');
+    }
+    final definition = await _repository.findDefinition(instance.taskId);
+    final logs = await _repository.actionLogs(instanceId);
+    return <String, dynamic>{
+      ..._serialize(instance),
+      'expires_at': instance.expiresAt == null
+          ? null
+          : DateTimeUtils.formatDate(instance.expiresAt!),
+      'advance_reminder_days': definition?.advanceReminderDays,
+      'generation_index': definition?.generationIndex,
+      'source_task_id': definition?.sourceTaskId,
+      'history': logs
+          .take(10)
+          .map(
+            (log) => <String, dynamic>{
+              'action': log.actionType.label,
+              'at': DateTimeUtils.formatDateTime(log.createdAt),
+            },
+          )
+          .toList(growable: false),
+    };
+  }
+
+  Map<String, dynamic> _serializeCategory(TaskCategory category) {
+    return <String, dynamic>{
+      'category_id': category.id,
+      'name': category.name,
+      'description': category.description,
+      'icon': category.icon,
+      'is_system': category.isSystem,
+      'is_enabled': category.isEnabled,
+      'default_reminder_value': category.defaultReminderValue,
+      'default_reminder_unit': category.defaultReminderUnit.wire,
+      'default_reminder_time': category.reminderTimeLabel,
+      'strategy_label': category.strategyLabel,
+      'advance_reminder_days': category.advanceReminderDays,
+    };
+  }
+
   /// 降级方案使用的本地任务上下文摘要。
   ///
   /// 当模型不支持 Tool Calling 时，将本摘要注入系统提示词。
@@ -258,6 +350,8 @@ class LocalTaskQueryService {
       'task_id': instance.taskId,
       'title': instance.titleSnapshot,
       'description': instance.descriptionSnapshot,
+      'category_id': instance.categoryId,
+      'category_name': instance.categoryLabel,
       'planned_at': DateTimeUtils.formatDateTime(instance.scheduledAt),
       'remind_at': DateTimeUtils.formatDateTime(instance.reminderAt),
       'status': instance.status.wire,

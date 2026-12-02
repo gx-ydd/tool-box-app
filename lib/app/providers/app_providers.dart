@@ -5,18 +5,30 @@ import '../../core/services/notification_service.dart';
 import '../../core/services/secure_storage_service.dart';
 import '../../core/services/storage_service.dart';
 import '../../core/services/timezone_service.dart';
+import '../../features/ai_assistant/data/dao/ai_task_operation_dao.dart';
 import '../../features/ai_assistant/data/dao/chat_dao.dart';
 import '../../features/ai_assistant/data/repositories/ai_config_repository.dart';
 import '../../features/ai_assistant/domain/ai_chat_engine.dart';
 import '../../features/ai_assistant/domain/ai_tool_registry.dart';
 import '../../features/ai_assistant/domain/local_task_query_service.dart';
 import '../../features/ai_assistant/domain/openai_client.dart';
+import '../../features/ai_assistant/domain/services/ai_operation_executor.dart';
+import '../../features/ai_assistant/domain/services/ai_operation_validator.dart';
+import '../../features/ai_assistant/domain/services/ai_task_operation_service.dart';
 import '../../features/tasks/data/dao/task_action_log_dao.dart';
+import '../../features/tasks/data/dao/task_category_dao.dart';
 import '../../features/tasks/data/dao/task_dao.dart';
 import '../../features/tasks/data/dao/task_instance_dao.dart';
+import '../../features/tasks/data/models/task_category.dart';
+import '../../features/tasks/data/repositories/task_category_repository.dart';
 import '../../features/tasks/data/repositories/task_repository.dart';
 import '../../features/tasks/domain/services/recurrence_service.dart';
 import '../../features/tasks/domain/services/reminder_scheduler.dart';
+import '../../features/tasks/domain/services/reminder_strategy_service.dart';
+import '../../features/tasks/domain/services/task_category_service.dart';
+import '../../features/tasks/domain/services/task_change_notifier.dart';
+import '../../features/tasks/domain/services/task_generation_service.dart';
+import '../../features/tasks/domain/services/task_grouping_service.dart';
 import '../../features/tasks/domain/services/task_service.dart';
 
 /// 基础设施依赖。
@@ -73,6 +85,47 @@ final Provider<ReminderScheduler> reminderSchedulerProvider =
       ),
     );
 
+final Provider<TaskCategoryDao> taskCategoryDaoProvider =
+    Provider<TaskCategoryDao>(
+      (ref) => TaskCategoryDao(ref.watch(appDatabaseProvider).db),
+    );
+
+final Provider<TaskCategoryRepository> taskCategoryRepositoryProvider =
+    Provider<TaskCategoryRepository>(
+      (ref) => TaskCategoryRepository(dao: ref.watch(taskCategoryDaoProvider)),
+    );
+
+final Provider<TaskCategoryService> taskCategoryServiceProvider =
+    Provider<TaskCategoryService>(
+      (ref) => TaskCategoryService(dao: ref.watch(taskCategoryDaoProvider)),
+    );
+
+/// 全部分类（含停用），管理页使用。
+final FutureProvider<List<TaskCategory>> taskCategoriesProvider =
+    FutureProvider<List<TaskCategory>>(
+      (ref) => ref.watch(taskCategoryRepositoryProvider).all(),
+    );
+
+/// 仅启用分类，任务录入与 AI 工具使用。
+final FutureProvider<List<TaskCategory>> enabledTaskCategoriesProvider =
+    FutureProvider<List<TaskCategory>>(
+      (ref) => ref.watch(taskCategoryRepositoryProvider).enabled(),
+    );
+
+final Provider<ReminderStrategyService> reminderStrategyServiceProvider =
+    Provider<ReminderStrategyService>((ref) => const ReminderStrategyService());
+
+final Provider<TaskGroupingService> taskGroupingServiceProvider =
+    Provider<TaskGroupingService>((ref) => const TaskGroupingService());
+
+/// 全局任务变更通知器，写操作完成后广播，页面据此重新查询数据库。
+final Provider<TaskChangeNotifier> taskChangeNotifierProvider =
+    Provider<TaskChangeNotifier>((ref) {
+      final notifier = TaskChangeNotifier();
+      ref.onDispose(notifier.dispose);
+      return notifier;
+    });
+
 final Provider<TaskService> taskServiceProvider = Provider<TaskService>(
   (ref) => TaskService(
     database: ref.watch(appDatabaseProvider),
@@ -82,8 +135,23 @@ final Provider<TaskService> taskServiceProvider = Provider<TaskService>(
     recurrenceService: ref.watch(recurrenceServiceProvider),
     reminderScheduler: ref.watch(reminderSchedulerProvider),
     timezoneService: ref.watch(timezoneServiceProvider),
+    categoryService: ref.watch(taskCategoryServiceProvider),
   ),
 );
+
+final Provider<TaskGenerationService> taskGenerationServiceProvider =
+    Provider<TaskGenerationService>(
+      (ref) => TaskGenerationService(
+        database: ref.watch(appDatabaseProvider),
+        taskDao: ref.watch(taskDaoProvider),
+        instanceDao: ref.watch(taskInstanceDaoProvider),
+        logDao: ref.watch(taskActionLogDaoProvider),
+        reminderScheduler: ref.watch(reminderSchedulerProvider),
+        categoryService: ref.watch(taskCategoryServiceProvider),
+        reminderStrategy: ref.watch(reminderStrategyServiceProvider),
+        timezoneService: ref.watch(timezoneServiceProvider),
+      ),
+    );
 
 final Provider<TaskRepository> taskRepositoryProvider =
     Provider<TaskRepository>(
@@ -118,6 +186,47 @@ final Provider<LocalTaskQueryService> localTaskQueryServiceProvider =
         repository: ref.watch(taskRepositoryProvider),
         recurrenceService: ref.watch(recurrenceServiceProvider),
         timezoneService: ref.watch(timezoneServiceProvider),
+        categoryRepository: ref.watch(taskCategoryRepositoryProvider),
+        reminderStrategy: ref.watch(reminderStrategyServiceProvider),
+      ),
+    );
+
+final Provider<AiTaskOperationDao> aiTaskOperationDaoProvider =
+    Provider<AiTaskOperationDao>(
+      (ref) => AiTaskOperationDao(ref.watch(appDatabaseProvider).db),
+    );
+
+final Provider<AiOperationValidator> aiOperationValidatorProvider =
+    Provider<AiOperationValidator>(
+      (ref) => AiOperationValidator(
+        repository: ref.watch(taskRepositoryProvider),
+        categoryService: ref.watch(taskCategoryServiceProvider),
+        reminderStrategy: ref.watch(reminderStrategyServiceProvider),
+      ),
+    );
+
+final Provider<AiOperationExecutor> aiOperationExecutorProvider =
+    Provider<AiOperationExecutor>(
+      (ref) => AiOperationExecutor(
+        database: ref.watch(appDatabaseProvider),
+        taskService: ref.watch(taskServiceProvider),
+        generationService: ref.watch(taskGenerationServiceProvider),
+        repository: ref.watch(taskRepositoryProvider),
+        categoryService: ref.watch(taskCategoryServiceProvider),
+        taskDao: ref.watch(taskDaoProvider),
+        instanceDao: ref.watch(taskInstanceDaoProvider),
+        logDao: ref.watch(taskActionLogDaoProvider),
+        reminderScheduler: ref.watch(reminderSchedulerProvider),
+        changeNotifier: ref.watch(taskChangeNotifierProvider),
+        timezoneService: ref.watch(timezoneServiceProvider),
+      ),
+    );
+
+final Provider<AiTaskOperationService> aiTaskOperationServiceProvider =
+    Provider<AiTaskOperationService>(
+      (ref) => AiTaskOperationService(
+        dao: ref.watch(aiTaskOperationDaoProvider),
+        executor: ref.watch(aiOperationExecutorProvider),
       ),
     );
 
@@ -125,6 +234,8 @@ final Provider<AiToolRegistry> aiToolRegistryProvider =
     Provider<AiToolRegistry>(
       (ref) => AiToolRegistry(
         queryService: ref.watch(localTaskQueryServiceProvider),
+        validator: ref.watch(aiOperationValidatorProvider),
+        operationService: ref.watch(aiTaskOperationServiceProvider),
       ),
     );
 

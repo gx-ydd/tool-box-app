@@ -195,6 +195,7 @@ INNER JOIN tasks t ON t.id = i.task_id
     final clause = _buildWhere(
       keyword: query.keyword,
       statuses: query.statuses,
+      categoryIds: query.categoryIds,
       from: query.from,
       to: query.to,
       repeatType: query.repeatType,
@@ -211,6 +212,7 @@ INNER JOIN tasks t ON t.id = i.task_id
     final clause = _buildWhere(
       keyword: query.keyword,
       statuses: query.statuses,
+      categoryIds: query.categoryIds,
       from: query.from,
       to: query.to,
       repeatType: query.repeatType,
@@ -238,7 +240,9 @@ SELECT
   (SELECT COUNT(*) FROM task_instances
      WHERE status IN ('pending','snoozed') AND reminder_at < ?) AS overdue,
   (SELECT COUNT(*) FROM task_instances
-     WHERE status = 'completed' AND completed_at BETWEEN ? AND ?) AS completed_today
+     WHERE status = 'completed' AND completed_at BETWEEN ? AND ?) AS completed_today,
+  (SELECT COUNT(*) FROM task_instances
+     WHERE status IN ('pending','snoozed')) AS total_open
 ''',
       <Object?>[start, end, nowMs, start, end],
     );
@@ -247,7 +251,35 @@ SELECT
       pendingToday: (row['pending_today'] as int?) ?? 0,
       overdue: (row['overdue'] as int?) ?? 0,
       completedToday: (row['completed_today'] as int?) ?? 0,
+      totalOpen: (row['total_open'] as int?) ?? 0,
     );
+  }
+
+  /// 全部未处理记录数量，用于分页判断与概览。
+  Future<int> countOpen() async {
+    final rows = await _db.rawQuery(
+      'SELECT COUNT(*) AS c FROM task_instances '
+      "WHERE status IN ('pending','snoozed')",
+    );
+    return (rows.first['c'] as int?) ?? 0;
+  }
+
+  /// 按本地自然日统计未处理任务数量（键为 yyyy-MM-dd）。
+  ///
+  /// 使用 SQLite `localtime` 转换，与列表分组使用同一设备时区；
+  /// 用于保证分组头部的数量来自统计结果而非当前已加载数据。
+  Future<Map<String, int>> countOpenByDay() async {
+    final rows = await _db.rawQuery('''
+SELECT strftime('%Y-%m-%d', reminder_at / 1000, 'unixepoch', 'localtime') AS day,
+       COUNT(*) AS c
+FROM task_instances
+WHERE status IN ('pending','snoozed')
+GROUP BY day
+''');
+    return <String, int>{
+      for (final row in rows)
+        if (row['day'] != null) row['day'] as String: (row['c'] as int?) ?? 0,
+    };
   }
 
   /// 按状态统计数量，用于 AI 任务统计能力。
@@ -272,6 +304,31 @@ SELECT
     };
   }
 
+  /// 由某条执行记录派生的、仍未处理的后续任务。
+  ///
+  /// 用于「生成下次待办」的重复提交防护与重复提示。
+  Future<List<TaskInstance>> findGeneratedFrom(String sourceInstanceId) async {
+    final rows = await _db.rawQuery(
+      '$_baseSelect '
+      "WHERE t.source_task_instance_id = ? AND i.status IN ('pending','snoozed') "
+      'ORDER BY i.scheduled_at ASC',
+      <Object?>[sourceInstanceId],
+    );
+    return rows.map(TaskInstance.fromMap).toList(growable: false);
+  }
+
+  /// 指定任务定义集合的执行记录，用于任务链展示。
+  Future<List<TaskInstance>> findByTaskIds(List<String> taskIds) async {
+    if (taskIds.isEmpty) return const <TaskInstance>[];
+    final placeholders = List.filled(taskIds.length, '?').join(',');
+    final rows = await _db.rawQuery(
+      '$_baseSelect WHERE i.task_id IN ($placeholders) '
+      'ORDER BY i.scheduled_at ASC',
+      taskIds,
+    );
+    return rows.map(TaskInstance.fromMap).toList(growable: false);
+  }
+
   /// 删除指定状态的执行记录（用于编辑任务时清理尚未触发的计划）。
   Future<int> deleteByTask(
     String taskId, {
@@ -294,6 +351,7 @@ SELECT
   _WhereClause _buildWhere({
     String? keyword,
     Set<TaskStatus> statuses = const <TaskStatus>{},
+    Set<String> categoryIds = const <String>{},
     DateTime? from,
     DateTime? to,
     RepeatType? repeatType,
@@ -315,6 +373,11 @@ SELECT
       final placeholders = List.filled(statuses.length, '?').join(',');
       conditions.add('i.status IN ($placeholders)');
       args.addAll(statuses.map((status) => status.wire));
+    }
+    if (categoryIds.isNotEmpty) {
+      final placeholders = List.filled(categoryIds.length, '?').join(',');
+      conditions.add('i.category_id IN ($placeholders)');
+      args.addAll(categoryIds);
     }
     if (from != null) {
       conditions.add('i.scheduled_at >= ?');

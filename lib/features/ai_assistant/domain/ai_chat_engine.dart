@@ -36,12 +36,19 @@ class AiChatEngine {
     required String systemPrompt,
     required List<Map<String, dynamic>> history,
     required String userMessage,
+    required String sessionId,
+    required String messageId,
     required void Function(String delta) onDelta,
     void Function(String toolName)? onToolCall,
     CancelToken? cancelToken,
   }) async {
     var toolsEnabled = config.toolsEnabled;
     var currentSystem = systemPrompt;
+
+    // 把操作计划绑定到当前消息，便于聊天页恢复确认卡片。
+    _toolRegistry.bindContext(
+      AiToolContext(sessionId: sessionId, messageId: messageId),
+    );
 
     if (!toolsEnabled) {
       currentSystem = await _withLocalContext(systemPrompt);
@@ -55,73 +62,80 @@ class AiChatEngine {
 
     var lastContent = '';
 
-    for (var round = 0; round <= AppConstants.maxToolRounds; round++) {
-      final LlmResponse response;
-      try {
-        response = await _client.complete(
-          config: config,
-          apiKey: apiKey,
-          messages: conversation,
-          tools: toolsEnabled ? _toolRegistry.schemas : null,
-          onDelta: onDelta,
-          cancelToken: cancelToken,
-        );
-      } on AppException catch (error) {
-        // 部分模型/服务不支持 tools 参数，收到 400 后降级为上下文注入。
-        if (toolsEnabled && _isToolUnsupported(error)) {
-          LoggerUtils.w('模型不支持 Tool Calling，降级为本地上下文注入模式');
-          toolsEnabled = false;
-          currentSystem = await _withLocalContext(systemPrompt);
-          conversation[0] = <String, dynamic>{
-            'role': 'system',
-            'content': currentSystem,
-          };
-          continue;
+    try {
+      for (var round = 0; round <= AppConstants.maxToolRounds; round++) {
+        final LlmResponse response;
+        try {
+          response = await _client.complete(
+            config: config,
+            apiKey: apiKey,
+            messages: conversation,
+            tools: toolsEnabled ? _toolRegistry.schemas : null,
+            onDelta: onDelta,
+            cancelToken: cancelToken,
+          );
+        } on AppException catch (error) {
+          // 部分模型/服务不支持 tools 参数，收到 400 后降级为上下文注入。
+          if (toolsEnabled && _isToolUnsupported(error)) {
+            LoggerUtils.w('模型不支持 Tool Calling，降级为本地上下文注入模式');
+            toolsEnabled = false;
+            currentSystem = await _withLocalContext(systemPrompt);
+            conversation[0] = <String, dynamic>{
+              'role': 'system',
+              'content': currentSystem,
+            };
+            continue;
+          }
+          rethrow;
         }
-        rethrow;
-      }
 
-      lastContent = response.content;
+        lastContent = response.content;
 
-      if (!response.hasToolCalls) {
-        return lastContent;
-      }
+        if (!response.hasToolCalls) {
+          return lastContent;
+        }
 
-      conversation.add(<String, dynamic>{
-        'role': 'assistant',
-        'content': response.content.isEmpty ? null : response.content,
-        'tool_calls': response.toolCalls
-            .map(
-              (call) => <String, dynamic>{
-                'id': call.id,
-                'type': 'function',
-                'function': <String, dynamic>{
-                  'name': call.name,
-                  'arguments': call.arguments,
-                },
-              },
-            )
-            .toList(growable: false),
-      });
-
-      for (final call in response.toolCalls) {
-        onToolCall?.call(call.name);
-        final result = await _toolRegistry.execute(call.name, call.arguments);
         conversation.add(<String, dynamic>{
-          'role': 'tool',
-          'tool_call_id': call.id,
-          'name': call.name,
-          'content': result,
+          'role': 'assistant',
+          'content': response.content.isEmpty ? null : response.content,
+          'tool_calls': response.toolCalls
+              .map(
+                (call) => <String, dynamic>{
+                  'id': call.id,
+                  'type': 'function',
+                  'function': <String, dynamic>{
+                    'name': call.name,
+                    'arguments': call.arguments,
+                  },
+                },
+              )
+              .toList(growable: false),
         });
-      }
-    }
 
-    // 达到工具调用轮数上限，返回已有内容并追加说明。
-    LoggerUtils.w('工具调用达到轮数上限，返回当前结果');
-    if (lastContent.trim().isEmpty) {
-      throw const AppException(AppErrorType.server, 'AI 多次查询后仍未生成回复，请换一种问法重试');
+        for (final call in response.toolCalls) {
+          onToolCall?.call(call.name);
+          final result = await _toolRegistry.execute(call.name, call.arguments);
+          conversation.add(<String, dynamic>{
+            'role': 'tool',
+            'tool_call_id': call.id,
+            'name': call.name,
+            'content': result,
+          });
+        }
+      }
+
+      // 达到工具调用轮数上限，返回已有内容并追加说明。
+      LoggerUtils.w('工具调用达到轮数上限，返回当前结果');
+      if (lastContent.trim().isEmpty) {
+        throw const AppException(
+          AppErrorType.server,
+          'AI 多次查询后仍未生成回复，请换一种问法重试',
+        );
+      }
+      return lastContent;
+    } finally {
+      _toolRegistry.bindContext(null);
     }
-    return lastContent;
   }
 
   Future<String> _withLocalContext(String systemPrompt) async {

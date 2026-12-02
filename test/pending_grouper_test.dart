@@ -3,18 +3,20 @@ import 'package:zodiac/core/utils/date_time_utils.dart';
 import 'package:zodiac/features/tasks/data/models/repeat_type.dart';
 import 'package:zodiac/features/tasks/data/models/snooze_option.dart';
 import 'package:zodiac/features/tasks/data/models/task_instance.dart';
-import 'package:zodiac/features/tasks/domain/services/pending_grouper.dart';
+import 'package:zodiac/features/tasks/domain/services/task_grouping_service.dart';
 
 TaskInstance buildInstance({
   required String id,
   required DateTime reminderAt,
   TaskStatus status = TaskStatus.pending,
   RepeatType repeatType = RepeatType.none,
+  String? categoryName,
 }) {
   return TaskInstance(
     id: id,
     taskId: 'task-$id',
     titleSnapshot: '任务 $id',
+    categoryNameSnapshot: categoryName,
     scheduledAt: reminderAt,
     reminderAt: reminderAt,
     status: status,
@@ -26,54 +28,164 @@ TaskInstance buildInstance({
 }
 
 void main() {
-  group('PendingGrouper', () {
-    test('按逾期/今日/明日/本周/后续分组', () {
+  const grouping = TaskGroupingService();
+
+  group('TaskGroupingService', () {
+    test('相同自然日的任务合并到同一分组', () {
       final now = DateTime(2026, 12, 1, 10, 0); // 周二
-      final instances = <TaskInstance>[
-        buildInstance(id: '1', reminderAt: DateTime(2026, 12, 1, 8, 0)),
-        buildInstance(id: '2', reminderAt: DateTime(2026, 12, 1, 15, 0)),
-        buildInstance(id: '3', reminderAt: DateTime(2026, 12, 2, 9, 0)),
-        buildInstance(id: '4', reminderAt: DateTime(2026, 12, 4, 9, 0)),
-        buildInstance(id: '5', reminderAt: DateTime(2026, 12, 25, 9, 0)),
-      ];
-
-      final groups = PendingGrouper.group(instances, now: now);
-
-      expect(groups.map((group) => group.group).toList(), <PendingGroup>[
-        PendingGroup.overdue,
-        PendingGroup.today,
-        PendingGroup.tomorrow,
-        PendingGroup.thisWeek,
-        PendingGroup.later,
-      ]);
-      expect(groups[0].tasks.single.id, '1');
-      expect(groups[1].tasks.single.id, '2');
-      expect(groups[2].tasks.single.id, '3');
-      expect(groups[3].tasks.single.id, '4');
-      expect(groups[4].tasks.single.id, '5');
-    });
-
-    test('空分组不会出现在结果中', () {
-      final now = DateTime(2026, 12, 1, 10, 0);
-      final groups = PendingGrouper.group(<TaskInstance>[
-        buildInstance(id: '1', reminderAt: DateTime(2026, 12, 1, 15, 0)),
-      ], now: now);
-      expect(groups.length, 1);
-      expect(groups.single.group, PendingGroup.today);
-    });
-
-    test('组内按提醒时间升序', () {
-      final now = DateTime(2026, 12, 1, 10, 0);
-      final groups = PendingGrouper.group(<TaskInstance>[
+      final groups = grouping.group(<TaskInstance>[
         buildInstance(id: 'a', reminderAt: DateTime(2026, 12, 1, 18, 0)),
         buildInstance(id: 'b', reminderAt: DateTime(2026, 12, 1, 12, 0)),
-        buildInstance(id: 'c', reminderAt: DateTime(2026, 12, 1, 15, 0)),
+        buildInstance(id: 'c', reminderAt: DateTime(2026, 12, 3, 9, 0)),
       ], now: now);
-      expect(groups.single.tasks.map((task) => task.id).toList(), <String>[
-        'b',
-        'c',
-        'a',
-      ]);
+
+      expect(groups.length, 2);
+      expect(groups.first.key, '2026-12-01');
+      expect(groups.first.tasks.map((task) => task.id), <String>['b', 'a']);
+      expect(groups.first.isToday, isTrue);
+      expect(groups.first.relativeLabel, '今天');
+    });
+
+    test('逾期分组优先，未来分组按日期升序', () {
+      final now = DateTime(2026, 12, 1, 10, 0);
+      final groups = grouping.group(<TaskInstance>[
+        buildInstance(id: 'future2', reminderAt: DateTime(2026, 12, 8, 9, 0)),
+        buildInstance(id: 'today', reminderAt: DateTime(2026, 12, 1, 15, 0)),
+        buildInstance(id: 'overdue', reminderAt: DateTime(2026, 11, 30, 9, 0)),
+        buildInstance(id: 'future1', reminderAt: DateTime(2026, 12, 2, 9, 0)),
+      ], now: now);
+
+      expect(
+        groups.map((group) => DateTimeUtils.formatDate(group.day)).toList(),
+        <String>['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-08'],
+      );
+      expect(groups.first.isOverdueGroup, isTrue);
+      expect(groups.first.relativeLabel, '昨天');
+      expect(groups[1].relativeLabel, '今天');
+      expect(groups[2].relativeLabel, '明天');
+      expect(groups[3].relativeLabel, isNull);
+    });
+
+    test('同一时间的任务按创建时间与 ID 稳定排序', () {
+      final now = DateTime(2026, 12, 1, 10, 0);
+      final same = DateTime(2026, 12, 1, 15, 0);
+      final early = TaskInstance(
+        id: 'z',
+        taskId: 'task-z',
+        titleSnapshot: '早创建',
+        scheduledAt: same,
+        reminderAt: same,
+        status: TaskStatus.pending,
+        snoozeCount: 0,
+        createdAt: same.subtract(const Duration(minutes: 5)),
+        updatedAt: same,
+      );
+      final late = TaskInstance(
+        id: 'a',
+        taskId: 'task-a',
+        titleSnapshot: '晚创建',
+        scheduledAt: same,
+        reminderAt: same,
+        status: TaskStatus.pending,
+        snoozeCount: 0,
+        createdAt: same,
+        updatedAt: same,
+      );
+
+      final groups = grouping.group(<TaskInstance>[late, early], now: now);
+      expect(groups.single.tasks.map((task) => task.id), <String>['z', 'a']);
+    });
+
+    test('跨年日期分组标题带年份', () {
+      final now = DateTime(2026, 12, 31, 10, 0);
+      final groups = grouping.group(<TaskInstance>[
+        buildInstance(id: 'next-year', reminderAt: DateTime(2027, 1, 1, 9, 0)),
+      ], now: now);
+
+      expect(groups.single.title, '2027年1月1日 周五');
+      expect(groups.single.relativeLabel, '明天');
+    });
+
+    test('延迟后的提醒时间会重新分组', () {
+      final now = DateTime(2026, 12, 1, 10, 0);
+      final instance = buildInstance(
+        id: 'snoozed',
+        reminderAt: DateTime(2026, 12, 1, 15, 0),
+      );
+      final snoozed = instance.copyWith(
+        reminderAt: DateTime(2026, 12, 3, 9, 0),
+        status: TaskStatus.snoozed,
+        snoozeCount: 1,
+      );
+
+      final groups = grouping.group(<TaskInstance>[snoozed], now: now);
+      expect(groups.single.key, '2026-12-03');
+    });
+
+    test('分组数量使用统计数据而非已加载数量', () {
+      final now = DateTime(2026, 12, 1, 10, 0);
+      final groups = grouping.group(
+        <TaskInstance>[
+          buildInstance(id: 'a', reminderAt: DateTime(2026, 12, 2, 9, 0)),
+        ],
+        now: now,
+        counts: <String, int>{'2026-12-02': 8},
+      );
+
+      expect(groups.single.tasks.length, 1);
+      expect(groups.single.totalCount, 8);
+      // 超过 3 条的未来分组默认折叠。
+      expect(groups.single.defaultExpanded, isFalse);
+    });
+
+    test('默认展开规则：逾期与今日展开，未来不超过 3 条展开', () {
+      final now = DateTime(2026, 12, 1, 10, 0);
+      final groups = grouping.group(<TaskInstance>[
+        buildInstance(id: 'a', reminderAt: DateTime(2026, 11, 30, 9, 0)),
+        buildInstance(id: 'b', reminderAt: DateTime(2026, 12, 1, 9, 0)),
+        for (var i = 0; i < 3; i++)
+          buildInstance(id: 'c$i', reminderAt: DateTime(2026, 12, 5, 9 + i, 0)),
+        for (var i = 0; i < 4; i++)
+          buildInstance(id: 'd$i', reminderAt: DateTime(2026, 12, 6, 9 + i, 0)),
+      ], now: now);
+
+      expect(groups.first.defaultExpanded, isTrue);
+      expect(groups[1].defaultExpanded, isTrue);
+      final small = groups.firstWhere((group) => group.key == '2026-12-05');
+      final large = groups.firstWhere((group) => group.key == '2026-12-06');
+      expect(small.defaultExpanded, isTrue);
+      expect(large.defaultExpanded, isFalse);
+    });
+
+    test('分页数据合并时按 ID 去重', () {
+      final now = DateTime(2026, 12, 1, 10, 0);
+      final first = buildInstance(
+        id: 'a',
+        reminderAt: DateTime(2026, 12, 2, 9),
+      );
+      final second = buildInstance(
+        id: 'b',
+        reminderAt: DateTime(2026, 12, 2, 10),
+      );
+      final merged = grouping.mergePage(
+        <TaskInstance>[first],
+        <TaskInstance>[first, second],
+      );
+      expect(merged.map((item) => item.id), <String>['a', 'b']);
+
+      final groups = grouping.group(merged, now: now);
+      expect(groups.single.tasks.length, 2);
+    });
+
+    test('逾期任务数量按当前时间计算', () {
+      final now = DateTime(2026, 12, 1, 10, 0);
+      final groups = grouping.group(<TaskInstance>[
+        buildInstance(id: 'a', reminderAt: DateTime(2026, 12, 1, 9, 0)),
+        buildInstance(id: 'b', reminderAt: DateTime(2026, 12, 1, 15, 0)),
+      ], now: now);
+
+      expect(groups.single.isToday, isTrue);
+      expect(groups.single.overdueCount, 1);
     });
   });
 
@@ -152,11 +264,13 @@ void main() {
         reminderAt: DateTime.utc(2026, 12, 1, 8, 30),
         status: TaskStatus.snoozed,
         repeatType: RepeatType.weekly,
+        categoryName: '数据库巡检',
       ).copyWith(snoozeCount: 2);
 
       final restored = TaskInstance.fromMap(instance.toMap());
       expect(restored.id, instance.id);
       expect(restored.status, TaskStatus.snoozed);
+      expect(restored.categoryNameSnapshot, '数据库巡检');
       // repeatType 不是 task_instances 的字段，由查询关联任务定义补充。
       expect(restored.repeatType, RepeatType.none);
       expect(restored.snoozeCount, 2);

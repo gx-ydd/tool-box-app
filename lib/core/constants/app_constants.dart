@@ -3,13 +3,13 @@ class AppConstants {
   const AppConstants._();
 
   static const String appName = '运维任务';
-  static const String appVersion = '1.0.0';
+  static const String appVersion = '2.0.0';
 
   /// 本地数据库文件名。
   static const String databaseName = 'zodiac_ops.db';
 
   /// 数据库版本号。新增迁移脚本时必须同步递增。
-  static const int databaseVersion = 1;
+  static const int databaseVersion = 2;
 
   /// 列表分页大小。
   static const int pageSize = 20;
@@ -31,6 +31,15 @@ class AppConstants {
 
   /// 任务标题的最大长度。
   static const int maxTitleLength = 100;
+
+  /// AI 操作计划有效期（分钟）。
+  static const int aiOperationTtlMinutes = 30;
+
+  /// 单次批量操作允许处理的最大任务数。
+  static const int maxBatchOperations = 20;
+
+  /// 待处理列表单页容量。
+  static const int pendingPageSize = 50;
 
   /// 全局统一的动画时长。
   static const Duration animationDuration = Duration(milliseconds: 200);

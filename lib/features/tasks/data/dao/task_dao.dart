@@ -123,4 +123,36 @@ class TaskDao {
     );
     return (result.first['c'] as int?) ?? 0;
   }
+
+  /// 同一任务链上的全部任务定义（按代数升序）。
+  Future<List<TaskDefinition>> findByChain(String chainId) async {
+    final rows = await _db.query(
+      table,
+      where: 'task_chain_id = ?',
+      whereArgs: <Object?>[chainId],
+      orderBy: 'generation_index ASC, created_at ASC',
+    );
+    return rows.map(TaskDefinition.fromMap).toList(growable: false);
+  }
+
+  /// 由指定任务定义派生的后续任务（未删除）。
+  Future<List<TaskDefinition>> findBySource(String sourceTaskId) async {
+    final rows = await _db.query(
+      table,
+      where: 'source_task_id = ? AND deleted_at IS NULL',
+      whereArgs: <Object?>[sourceTaskId],
+      orderBy: 'created_at ASC',
+    );
+    return rows.map(TaskDefinition.fromMap).toList(growable: false);
+  }
+
+  /// 指定分类的活跃任务，用于分类管理页展示使用情况。
+  Future<int> countByCategory(String categoryId) async {
+    final result = await _db.rawQuery(
+      'SELECT COUNT(*) AS c FROM $table '
+      'WHERE category_id = ? AND deleted_at IS NULL',
+      <Object?>[categoryId],
+    );
+    return (result.first['c'] as int?) ?? 0;
+  }
 }

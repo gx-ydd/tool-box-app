@@ -249,24 +249,33 @@ chore: 工程维护
 
 ## 附录 A：项目现状对照
 
-> 本项目已于 V1.0 完成整体重构，从 wanandroid 第三方客户端转为「本地优先的运维任务管理 App」。
-> 下表为**当前真实实现**，新增/修改代码必须以此为准。
+> 本项目已于 V1.0 完成整体重构，V2.0 在原有架构上增加任务分类、自然日分组、
+> 「生成下次待办」与 AI 业务操作能力。下表为**当前真实实现**，新增/修改代码必须以此为准。
 
 | 维度 | 实际实现 | 说明 |
 | --- | --- | --- |
 | 状态管理 | `flutter_riverpod` 3.x，统一 `Notifier` + 不可变状态类 | 不使用 `StateProvider`/`ChangeNotifierProvider` |
 | 路由 | `go_router` 18.x，`StatefulShellRoute.indexedStack` 三 Tab | 路径常量在 `app/router/route_path.dart` |
-| 数据库 | `sqflite`，`AppDatabase` 统一建表/迁移/外键 | 表结构见 `DATABASE.md` |
+| 数据库 | `sqflite`，`AppDatabase` 统一建表/迁移/外键 | 当前 schema v2，表结构见 `DATABASE.md` |
 | 数据模型 | 手写 `toMap` / `fromMap` | 不使用 freezed / json_serializable |
 | 网络 | `dio`，仅用于 AI 接口 | 无旧版 `HttpClient` 单例 |
 | 配置存储 | `shared_preferences`（`StorageService`） | 非敏感配置 |
 | 安全存储 | `flutter_secure_storage`（`SecureStorageService`） | 仅保存 AI API Key |
 | 通知 | `flutter_local_notifications` + `timezone` | 见 `NOTIFICATION.md` |
+| 任务分类 | `TaskCategoryService` + `task_categories` 表 | 19 个内置分类，默认提醒策略可配置 |
+| 待处理分组 | `TaskGroupingService` | 按提醒时间所在自然日分组、可折叠 |
+| 生成下次待办 | `TaskGenerationService` | 完成 + 生成在同一事务；任务链字段见 `DATABASE.md` |
+| 全局同步 | `TaskChangeNotifier` | 广播变更，页面重新查询 SQLite |
+| AI 写入 | `prepare_*` 工具 → `ai_task_operations` → 用户确认 → `AiOperationExecutor` | AI 不允许直接写库 |
 | 国际化 | `flutter_localizations` + 中文文案常量 `AppStrings` | 未启用 gen-l10n（原因见 README） |
 | 后端 | 无 | 本地优先，无账号体系 |
 | 平台 | Android / iOS | 已删除 web 目录 |
 
 **依赖红线**：不要引入 `provider`、旧版路由/网络封装、`fluttertoast`、`get_it` 等与现有架构重复或冲突的库；新增依赖需说明理由。
+
+**V2 业务红线**：分类 ID 必须使用稳定业务标识（禁止中文名做关联字段）；AI 写操作必须走
+`prepare_*` → 确认 → `AiOperationExecutor`，禁止模型直接生成 SQL 或直接调用 DAO；
+「完成并生成下次待办」必须在同一事务内提交。
 
 **目录约定**：`lib/app`（应用装配）、`lib/core`（基础设施，禁止依赖业务模块）、`lib/features/<模块>/{data,domain,presentation}`。
 

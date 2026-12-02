@@ -93,6 +93,37 @@ class DateTimeUtils {
     );
   }
 
+  /// 自然日加法（保留时分秒），按本地日历推进，跨夏令时不会漂移小时。
+  static DateTime addDays(DateTime base, int days) {
+    final local = base.toLocal();
+    return DateTime(
+      local.year,
+      local.month,
+      local.day + days,
+      local.hour,
+      local.minute,
+      local.second,
+      local.millisecond,
+    );
+  }
+
+  /// 自然年加法，2 月 29 日 + 1 年收敛到 2 月 28 日。
+  static DateTime addYears(DateTime base, int years) =>
+      addMonths(base, years * 12);
+
+  /// 本地自然日的稳定键值，例如 `2026-12-01`，用于分组与折叠状态记录。
+  static String dateKey(DateTime value) => formatDate(value);
+
+  /// 两个时间之间的自然日差值（以本地日历为准，忽略时分）。
+  static int daysBetween(DateTime from, DateTime to) {
+    final start = startOfDay(from);
+    final end = startOfDay(to);
+    // 用 UTC 构造同一天，避免夏令时导致相差不足 24 小时被截断。
+    final startUtc = DateTime.utc(start.year, start.month, start.day);
+    final endUtc = DateTime.utc(end.year, end.month, end.day);
+    return endUtc.difference(startUtc).inDays;
+  }
+
   /// 将时间设置为当天的指定时分（秒、毫秒归零）。
   static DateTime atTime(DateTime day, int hour, int minute) {
     final local = day.toLocal();

@@ -9,6 +9,8 @@ enum TaskActionType {
   cancelled('cancelled', '取消任务'),
   repeatStopped('repeat_stopped', '停止重复'),
   deleted('deleted', '删除任务'),
+  nextTaskCreated('next_task_created', '生成下次待办'),
+  completedWithNext('completed_with_next', '完成并生成下次待办'),
   notificationFailed('notification_failed', '通知调度失败'),
   notificationRestored('notification_restored', '通知已恢复');
 

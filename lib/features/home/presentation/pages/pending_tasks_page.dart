@@ -9,26 +9,75 @@ import '../../../../core/constants/app_strings.dart';
 import '../../../../core/utils/date_time_utils.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../../../../core/widgets/app_states.dart';
+import '../../../tasks/data/models/task_category.dart';
+import '../../../tasks/data/models/task_instance.dart';
 import '../../../tasks/data/models/task_query.dart';
+import '../../../tasks/domain/services/task_grouping_service.dart';
 import '../../../tasks/presentation/providers/task_list_providers.dart';
 import '../../../tasks/presentation/widgets/task_actions.dart';
 import '../../../tasks/presentation/widgets/task_card.dart';
 
 /// Tab 1：待处理任务。
 ///
-/// 按「已逾期 / 今日 / 明日 / 本周 / 后续」分组展示，
-/// 顶部提供今日概览，支持下拉刷新。
-class PendingTasksPage extends ConsumerWidget {
+/// 按「提醒时间所在自然日」分组展示，支持分组折叠、全部展开/折叠、
+/// 下拉刷新、右上角刷新与分页加载。
+class PendingTasksPage extends ConsumerStatefulWidget {
   const PendingTasksPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PendingTasksPage> createState() => _PendingTasksPageState();
+}
+
+class _PendingTasksPageState extends ConsumerState<PendingTasksPage> {
+  /// 用户手动指定的展开状态，键为 `yyyy-MM-dd`；未指定时使用默认规则。
+  final Map<String, bool> _expandedOverrides = <String, bool>{};
+
+  bool _isExpanded(TaskDateGroup group) =>
+      _expandedOverrides[group.key] ?? group.defaultExpanded;
+
+  void _toggle(TaskDateGroup group) {
+    setState(() {
+      _expandedOverrides[group.key] = !_isExpanded(group);
+    });
+  }
+
+  void _expandAll(List<TaskDateGroup> groups, bool expanded) {
+    setState(() {
+      for (final group in groups) {
+        _expandedOverrides[group.key] = expanded;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(pendingTasksProvider);
+    final categories =
+        ref.watch(taskCategoriesProvider).value ?? const <TaskCategory>[];
+    final categoryMap = <String, TaskCategory>{
+      for (final category in categories) category.id: category,
+    };
+    final notifier = ref.read(pendingTasksProvider.notifier);
+    final refreshing =
+        state.isRefreshing || (state.isLoading && !state.isEmpty);
 
     return Scaffold(
       appBar: AppBar(
         title: const Text(AppStrings.pendingTitle),
         actions: <Widget>[
+          IconButton(
+            tooltip: '刷新',
+            onPressed: refreshing
+                ? null
+                : () => notifier.refresh(silent: true, syncReminders: true),
+            icon: refreshing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded),
+          ),
           IconButton(
             tooltip: AppStrings.settings,
             onPressed: () => context.push(RoutePath.settings),
@@ -38,24 +87,22 @@ class PendingTasksPage extends ConsumerWidget {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () async {
-          await context.push(RoutePath.taskNew);
-          await ref.read(pendingTasksProvider.notifier).refresh();
-        },
+        onPressed: () => context.push(RoutePath.taskNew),
         icon: const Icon(Icons.add_rounded),
         label: const Text(AppStrings.addTask),
       ),
       body: RefreshIndicator(
-        onRefresh: () => ref.read(pendingTasksProvider.notifier).refresh(),
-        child: _buildBody(context, ref, state),
+        onRefresh: () => notifier.refresh(silent: true, syncReminders: true),
+        child: _buildBody(context, state, categoryMap, notifier),
       ),
     );
   }
 
   Widget _buildBody(
     BuildContext context,
-    WidgetRef ref,
     PendingTasksState state,
+    Map<String, TaskCategory> categories,
+    PendingTasksNotifier notifier,
   ) {
     if (state.isLoading && state.groups.isEmpty) {
       return ListView(
@@ -74,13 +121,39 @@ class PendingTasksPage extends ConsumerWidget {
           const SizedBox(height: 120),
           ErrorState(
             message: state.errorMessage!,
-            onRetry: () => ref.read(pendingTasksProvider.notifier).refresh(),
+            onRetry: () => notifier.refresh(),
           ),
         ],
       );
     }
 
-    return ListView(
+    // 扁平化行数据，交给 ListView.builder 懒加载，避免一次性构建全部卡片。
+    final rows = <Object>[
+      _TodayHeader(stats: state.stats),
+      const _NotificationBanner(),
+      _SectionHeaderRow(
+        onExpandAll: () => _expandAll(state.groups, true),
+        onCollapseAll: () => _expandAll(state.groups, false),
+      ),
+      if (state.groups.isEmpty)
+        const EmptyState(
+          icon: Icons.task_alt_rounded,
+          title: AppStrings.pendingEmptyTitle,
+          message: AppStrings.pendingEmptyMessage,
+        )
+      else
+        for (final group in state.groups) ...<Object>[
+          group,
+          if (_isExpanded(group)) ...group.tasks,
+        ],
+      _PendingListFooter(
+        hasMore: state.hasMore,
+        isLoadingMore: state.isLoadingMore,
+        onLoadMore: notifier.loadMore,
+      ),
+    ];
+
+    return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.lg,
@@ -88,63 +161,51 @@ class PendingTasksPage extends ConsumerWidget {
         AppSpacing.lg,
         96,
       ),
-      children: <Widget>[
-        _TodayHeader(stats: state.stats),
-        const SizedBox(height: AppSpacing.md),
-        const _NotificationBanner(),
-        if (state.groups.isEmpty)
-          const Padding(
-            padding: EdgeInsets.only(top: 56),
-            child: EmptyState(
-              icon: Icons.task_alt_rounded,
-              title: AppStrings.pendingEmptyTitle,
-              message: AppStrings.pendingEmptyMessage,
+      itemCount: rows.length,
+      itemBuilder: (context, index) {
+        final row = rows[index];
+        if (row is TaskDateGroup) {
+          return _DateGroupHeader(
+            key: ValueKey<String>('group-${row.key}'),
+            group: row,
+            expanded: _isExpanded(row),
+            onTap: () => _toggle(row),
+          );
+        }
+        if (row is TaskInstance) {
+          return Padding(
+            key: ValueKey<String>('task-${row.id}'),
+            padding: const EdgeInsets.only(
+              left: AppSpacing.md,
+              bottom: AppSpacing.md,
             ),
-          )
-        else
-          for (final group in state.groups) ...<Widget>[
-            _GroupHeader(
-              label: group.group.label,
-              count: group.tasks.length,
-              isOverdue: group.group.name == 'overdue',
+            child: TaskCard(
+              instance: row,
+              category: categories[row.categoryId],
+              showDate: false,
+              onTap: () => context.push(RoutePath.taskDetailOf(row.id)),
+              onComplete: () => TaskActions.complete(context, ref, row),
+              onCompleteAndGenerate: () =>
+                  TaskActions.completeAndGenerate(context, ref, row),
+              onGenerateNext: () => TaskActions.generateNext(context, ref, row),
+              onSnooze: () => TaskActions.snooze(context, ref, row),
+              onEdit: () => context.push(RoutePath.taskEditOf(row.taskId)),
+              onCancel: () => TaskActions.cancel(context, ref, row),
+              onStopRepeat: row.repeatType.isRecurring
+                  ? () => TaskActions.stopRepeat(context, ref, row.taskId)
+                  : null,
+              onDelete: () => TaskActions.deleteTask(context, ref, row.taskId),
             ),
-            for (final instance in group.tasks) ...<Widget>[
-              Padding(
-                padding: const EdgeInsets.only(bottom: AppSpacing.md),
-                child: TaskCard(
-                  instance: instance,
-                  onTap: () =>
-                      context.push(RoutePath.taskDetailOf(instance.id)),
-                  onComplete: () =>
-                      TaskActions.complete(context, ref, instance),
-                  onSnooze: () => TaskActions.snooze(context, ref, instance),
-                  onEdit: () =>
-                      context.push(RoutePath.taskEditOf(instance.taskId)),
-                  onCancel: () => TaskActions.cancel(context, ref, instance),
-                  onStopRepeat: instance.repeatType.isRecurring
-                      ? () => TaskActions.stopRepeat(
-                          context,
-                          ref,
-                          instance.taskId,
-                        )
-                      : null,
-                  onDelete: () =>
-                      TaskActions.deleteTask(context, ref, instance.taskId),
-                ),
-              ),
-            ],
-          ],
-        _PendingListFooter(
-          hasMore: state.hasMore,
-          isLoadingMore: state.isLoadingMore,
-          onLoadMore: () => ref.read(pendingTasksProvider.notifier).loadMore(),
-        ),
-      ],
+          );
+        }
+        if (row is Widget) return row;
+        return const SizedBox.shrink();
+      },
     );
   }
 }
 
-/// 待处理列表底部分页控件。
+/// 列表底部分页控件。
 class _PendingListFooter extends StatelessWidget {
   const _PendingListFooter({
     required this.hasMore,
@@ -228,8 +289,8 @@ class _TodayHeader extends StatelessWidget {
                 _divider(theme),
                 Expanded(
                   child: _StatItem(
-                    label: AppStrings.todayCompleted,
-                    value: stats.completedToday,
+                    label: '全部待处理',
+                    value: stats.totalOpen,
                     color: colors.completed,
                   ),
                 ),
@@ -285,42 +346,121 @@ class _StatItem extends StatelessWidget {
   }
 }
 
-class _GroupHeader extends StatelessWidget {
-  const _GroupHeader({
-    required this.label,
-    required this.count,
-    required this.isOverdue,
+/// 任务日程标题行：提供全部展开 / 全部折叠。
+class _SectionHeaderRow extends StatelessWidget {
+  const _SectionHeaderRow({
+    required this.onExpandAll,
+    required this.onCollapseAll,
   });
 
-  final String label;
-  final int count;
-  final bool isOverdue;
+  final VoidCallback onExpandAll;
+  final VoidCallback onCollapseAll;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = isOverdue
-        ? TaskStatusColors.of(context).overdue
-        : theme.colorScheme.onSurfaceVariant;
-
     return Padding(
-      padding: const EdgeInsets.only(
-        top: AppSpacing.sm,
-        bottom: AppSpacing.sm,
-        left: 2,
-      ),
+      padding: const EdgeInsets.only(top: AppSpacing.sm, bottom: AppSpacing.sm),
       child: Row(
         children: <Widget>[
-          Text(
-            label,
-            style: theme.textTheme.labelLarge?.copyWith(color: color),
+          Text('任务日程', style: theme.textTheme.titleSmall),
+          const Spacer(),
+          TextButton(
+            onPressed: onExpandAll,
+            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            child: const Text('全部展开'),
           ),
-          const SizedBox(width: 6),
-          Text(
-            '$count',
-            style: theme.textTheme.labelMedium?.copyWith(color: color),
+          TextButton(
+            onPressed: onCollapseAll,
+            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            child: const Text('全部折叠'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 日期分组头部：整行可点击展开/折叠。
+class _DateGroupHeader extends StatelessWidget {
+  const _DateGroupHeader({
+    super.key,
+    required this.group,
+    required this.expanded,
+    required this.onTap,
+  });
+
+  final TaskDateGroup group;
+  final bool expanded;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = TaskStatusColors.of(context);
+    final accent = group.isOverdueGroup
+        ? colors.overdue
+        : group.isToday
+        ? theme.colorScheme.primary
+        : theme.colorScheme.onSurfaceVariant;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+        child: Row(
+          children: <Widget>[
+            Icon(
+              expanded
+                  ? Icons.keyboard_arrow_down_rounded
+                  : Icons.keyboard_arrow_right_rounded,
+              size: 20,
+              color: accent,
+            ),
+            const SizedBox(width: 2),
+            Flexible(
+              child: Text(
+                group.title,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: accent,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (group.relativeLabel != null) ...<Widget>[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  group.relativeLabel!,
+                  style: theme.textTheme.labelSmall?.copyWith(color: accent),
+                ),
+              ),
+            ],
+            if (group.overdueCount > 0) ...<Widget>[
+              const SizedBox(width: 6),
+              Text(
+                '逾期 ${group.overdueCount}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colors.overdue,
+                ),
+              ),
+            ],
+            const Spacer(),
+            Text(
+              '${group.totalCount} 项任务',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

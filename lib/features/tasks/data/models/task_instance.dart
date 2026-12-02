@@ -1,5 +1,6 @@
 import '../../../../core/utils/date_time_utils.dart';
 import 'repeat_type.dart';
+import 'task_category.dart';
 
 /// 任务执行记录状态。
 enum TaskStatus {
@@ -59,8 +60,11 @@ class TaskInstance {
     required this.createdAt,
     required this.updatedAt,
     this.descriptionSnapshot,
+    this.categoryId = TaskCategory.otherId,
+    this.categoryNameSnapshot,
     this.notificationId,
     this.notificationState = NotificationState.none,
+    this.expiresAt,
     this.completedAt,
     this.repeatType = RepeatType.none,
   });
@@ -72,11 +76,18 @@ class TaskInstance {
   final String titleSnapshot;
   final String? descriptionSnapshot;
 
+  /// 分类 ID 与名称快照：分类改名不会破坏历史记录。
+  final String categoryId;
+  final String? categoryNameSnapshot;
+
   /// 原始计划执行时间（UTC），周期任务据此推导下一次时间。
   final DateTime scheduledAt;
 
   /// 当前实际提醒时间（UTC），延迟操作只会修改该字段。
   final DateTime reminderAt;
+
+  /// 该次执行对应的真实到期时间（UTC，可空）。
+  final DateTime? expiresAt;
 
   final TaskStatus status;
   final int? notificationId;
@@ -93,6 +104,9 @@ class TaskInstance {
 
   bool get isCompleted => status == TaskStatus.completed;
 
+  /// 分类展示名，优先使用执行当时的快照。
+  String get categoryLabel => categoryNameSnapshot ?? '其他';
+
   /// 逾期状态由当前时间动态计算，不持久化，避免状态不一致。
   bool isOverdue({DateTime? now}) {
     if (!isOpen) return false;
@@ -105,8 +119,11 @@ class TaskInstance {
   TaskInstance copyWith({
     String? titleSnapshot,
     String? Function()? descriptionSnapshot,
+    String? categoryId,
+    String? Function()? categoryNameSnapshot,
     DateTime? scheduledAt,
     DateTime? reminderAt,
+    DateTime? Function()? expiresAt,
     TaskStatus? status,
     int? Function()? notificationId,
     NotificationState? notificationState,
@@ -122,8 +139,13 @@ class TaskInstance {
       descriptionSnapshot: descriptionSnapshot != null
           ? descriptionSnapshot()
           : this.descriptionSnapshot,
+      categoryId: categoryId ?? this.categoryId,
+      categoryNameSnapshot: categoryNameSnapshot != null
+          ? categoryNameSnapshot()
+          : this.categoryNameSnapshot,
       scheduledAt: scheduledAt ?? this.scheduledAt,
       reminderAt: reminderAt ?? this.reminderAt,
+      expiresAt: expiresAt != null ? expiresAt() : this.expiresAt,
       status: status ?? this.status,
       notificationId: notificationId != null
           ? notificationId()
@@ -143,8 +165,13 @@ class TaskInstance {
       'task_id': taskId,
       'title_snapshot': titleSnapshot,
       'description_snapshot': descriptionSnapshot,
+      'category_id': categoryId,
+      'category_name_snapshot': categoryNameSnapshot,
       'scheduled_at': DateTimeUtils.toUtcMs(scheduledAt),
       'reminder_at': DateTimeUtils.toUtcMs(reminderAt),
+      'expires_at': expiresAt == null
+          ? null
+          : DateTimeUtils.toUtcMs(expiresAt!),
       'status': status.wire,
       'notification_id': notificationId,
       'notification_state': notificationState.wire,
@@ -160,13 +187,19 @@ class TaskInstance {
   /// 从数据库行构造。查询中若关联了 `t.repeat_type` 则一并读取。
   factory TaskInstance.fromMap(Map<String, Object?> map) {
     final completedAtMs = map['completed_at'] as int?;
+    final expiresAtMs = map['expires_at'] as int?;
     return TaskInstance(
       id: map['id'] as String,
       taskId: map['task_id'] as String,
       titleSnapshot: map['title_snapshot'] as String,
       descriptionSnapshot: map['description_snapshot'] as String?,
+      categoryId: (map['category_id'] as String?) ?? TaskCategory.otherId,
+      categoryNameSnapshot: map['category_name_snapshot'] as String?,
       scheduledAt: DateTimeUtils.fromUtcMs(map['scheduled_at'] as int),
       reminderAt: DateTimeUtils.fromUtcMs(map['reminder_at'] as int),
+      expiresAt: expiresAtMs == null
+          ? null
+          : DateTimeUtils.fromUtcMs(expiresAtMs),
       status: TaskStatus.fromWire(map['status'] as String?),
       notificationId: map['notification_id'] as int?,
       notificationState: NotificationState.fromWire(

@@ -8,6 +8,7 @@
 | `ReminderScheduler` | `features/tasks/domain/services/reminder_scheduler.dart` | 单条记录调度、全量同步与修复、失败记录 |
 | `TaskService.rollForward` | `features/tasks/domain/services/task_service.dart` | 滚动生成执行记录 |
 | `NotificationCoordinator` | `app/presentation/notification_coordinator.dart` | 监听点击、冷启动处理、前台恢复 |
+| `TaskGenerationService` | `features/tasks/domain/services/task_generation_service.dart` | 生成下次待办后注册新通知、完成原任务后取消旧通知 |
 
 - 插件：`flutter_local_notifications` 23.x
 - 时区：`timezone` + `flutter_timezone`（设备时区，初始化后 `tz.local` 指向本地时区）
@@ -72,6 +73,15 @@
 - `AppDelegate` 设置 `UNUserNotificationCenter.current().delegate = self`，保证前台也展示横幅并回调按钮事件；
 - 无精确闹钟概念；待调度通知上限 64 条，已在业务层限制为 40 条。
 
+## 4.1「生成下次待办」的通知处理
+
+- 「生成下次待办」不改变原任务状态，因此**不会**取消原通知；只有新任务注册新通知。
+- 「完成并生成下次待办」在数据库事务中同时完成原任务并创建新任务；
+  事务提交后再取消原通知、注册新通知（外部副作用不参与事务）。
+- 调度失败仍然只记录 `notification_state = failed` 与操作日志，不影响任务数据；
+  下一次 App 启动 / 回到前台由 `syncAll()` 重试。
+- 新旧任务的通知 ID 完全独立，避免互相覆盖。
+
 ## 5. 可靠性设计
 
 | 场景 | 处理 |
@@ -85,6 +95,8 @@
 | Android 电池优化 | 可能延迟；无法绕过，属平台限制 |
 | 重复点击通知按钮 | `completeInstance` 幂等：已完成直接返回；`cancelInstance` 同理 |
 | 任务已删除但仍有通知 | `deleteTask` 取消全部未处理通知；`syncAll` 还会清理 payload 已不在未处理集合中的残留通知 |
+| AI 批量删除 / 完成 / 延迟 | 复用同一业务服务与调度器，批量事务提交后统一取消受影响的旧通知 |
+| 页面刷新 | 只重新查询数据库与校准通知，**不会**重复生成执行记录或重复注册通知（唯一索引 + `syncAll` 幂等） |
 | 调度失败 | 写 `notification_state = failed` + 操作日志；下次启动/前台自动重试 |
 
 ## 6. 时序示例：创建每周任务

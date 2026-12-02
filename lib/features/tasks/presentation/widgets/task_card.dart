@@ -2,17 +2,21 @@ import 'package:flutter/material.dart';
 
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/constants/app_strings.dart';
+import '../../../../core/utils/date_time_utils.dart';
+import '../../data/models/task_category.dart';
 import '../../data/models/task_instance.dart';
+import 'category_icon.dart';
 import 'task_status_chip.dart';
 
 /// 任务卡片。
 ///
-/// 展示标题、状态、提醒时间、重复规则与相对时间，
-/// 并提供完成、延迟与更多操作入口。
+/// 展示分类、标题、状态、提醒时间、重复/延迟标识、到期时间与逾期时长；
+/// 在日期分组内使用时通过 [showDate] 只显示时分，避免重复展示年月日。
 class TaskCard extends StatelessWidget {
   const TaskCard({
     super.key,
     required this.instance,
+    this.category,
     this.onTap,
     this.onComplete,
     this.onSnooze,
@@ -20,10 +24,16 @@ class TaskCard extends StatelessWidget {
     this.onDelete,
     this.onCancel,
     this.onStopRepeat,
+    this.onGenerateNext,
+    this.onCompleteAndGenerate,
     this.showQuickActions = true,
+    this.showDate = true,
   });
 
   final TaskInstance instance;
+
+  /// 分类配置（图标/颜色）；缺失时退回快照名称与默认样式。
+  final TaskCategory? category;
   final VoidCallback? onTap;
   final VoidCallback? onComplete;
   final VoidCallback? onSnooze;
@@ -31,7 +41,12 @@ class TaskCard extends StatelessWidget {
   final VoidCallback? onDelete;
   final VoidCallback? onCancel;
   final VoidCallback? onStopRepeat;
+  final VoidCallback? onGenerateNext;
+  final VoidCallback? onCompleteAndGenerate;
   final bool showQuickActions;
+
+  /// 为 `false` 时只显示时分（用于自然日分组内部）。
+  final bool showDate;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +58,28 @@ class TaskCard extends StatelessWidget {
     final isCancelled = instance.status == TaskStatus.cancelled;
 
     final menuItems = <PopupMenuEntry<String>>[
+      if (onTap != null)
+        const PopupMenuItem<String>(
+          value: 'detail',
+          child: Text(AppStrings.detail),
+        ),
+      if (onComplete != null && instance.isOpen)
+        const PopupMenuItem<String>(value: 'complete', child: Text('标记完成')),
+      if (onCompleteAndGenerate != null && instance.isOpen)
+        const PopupMenuItem<String>(
+          value: 'completeAndGenerate',
+          child: Text('完成并生成下次待办'),
+        ),
+      if (onSnooze != null && instance.isOpen)
+        const PopupMenuItem<String>(
+          value: 'snooze',
+          child: Text(AppStrings.snoozeTitle),
+        ),
+      if (onGenerateNext != null)
+        const PopupMenuItem<String>(
+          value: 'generateNext',
+          child: Text('生成下次待办'),
+        ),
       if (onEdit != null)
         const PopupMenuItem<String>(
           value: 'edit',
@@ -97,23 +134,36 @@ class TaskCard extends StatelessWidget {
                   children: <Widget>[
                     Row(
                       children: <Widget>[
+                        CategoryChip.of(
+                          category,
+                          dense: true,
+                          fallbackName: instance.categoryLabel,
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
                         TaskStatusChip(
                           status: instance.status,
                           isOverdue: overdue,
                         ),
                         if (instance.repeatType.isRecurring) ...<Widget>[
-                          const SizedBox(width: AppSpacing.sm),
+                          const SizedBox(width: AppSpacing.xs),
                           Icon(
                             Icons.repeat_rounded,
                             size: 13,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
-                          const SizedBox(width: 2),
                           Text(
                             instance.repeatType.label,
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
+                          ),
+                        ],
+                        if (instance.snoozeCount > 0) ...<Widget>[
+                          const SizedBox(width: AppSpacing.xs),
+                          Icon(
+                            Icons.snooze_rounded,
+                            size: 13,
+                            color: statusColors.snoozed,
                           ),
                         ],
                       ],
@@ -154,7 +204,9 @@ class TaskCard extends StatelessWidget {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          instance.reminderLabel,
+                          showDate
+                              ? instance.reminderLabel
+                              : DateTimeUtils.formatTime(instance.reminderAt),
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -174,6 +226,25 @@ class TaskCard extends StatelessWidget {
                         ),
                       ],
                     ),
+                    if (instance.expiresAt != null) ...<Widget>[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.event_busy_outlined,
+                            size: 13,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '到期 ${DateTimeUtils.formatDate(instance.expiresAt!)}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -218,20 +289,34 @@ class TaskCard extends StatelessWidget {
   }
 
   void _handleMenuAction(String value) {
-    if (value == 'edit') {
-      onEdit?.call();
-      return;
-    }
-    if (value == 'cancel') {
-      onCancel?.call();
-      return;
-    }
-    if (value == 'stopRepeat') {
-      onStopRepeat?.call();
-      return;
-    }
-    if (value == 'delete') {
-      onDelete?.call();
+    switch (value) {
+      case 'detail':
+        onTap?.call();
+        return;
+      case 'complete':
+        onComplete?.call();
+        return;
+      case 'completeAndGenerate':
+        onCompleteAndGenerate?.call();
+        return;
+      case 'snooze':
+        onSnooze?.call();
+        return;
+      case 'generateNext':
+        onGenerateNext?.call();
+        return;
+      case 'edit':
+        onEdit?.call();
+        return;
+      case 'cancel':
+        onCancel?.call();
+        return;
+      case 'stopRepeat':
+        onStopRepeat?.call();
+        return;
+      case 'delete':
+        onDelete?.call();
+        return;
     }
   }
 

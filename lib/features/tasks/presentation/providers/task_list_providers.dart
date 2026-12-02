@@ -6,22 +6,29 @@ import '../../../../core/constants/app_strings.dart';
 import '../../../../core/utils/logger_utils.dart';
 import '../../data/models/repeat_type.dart';
 import '../../data/models/snooze_option.dart';
+import '../../data/models/task_definition.dart';
 import '../../data/models/task_instance.dart';
 import '../../data/models/task_query.dart';
-import '../../domain/services/pending_grouper.dart';
+import '../../domain/services/task_change_notifier.dart';
+import '../../domain/services/task_generation_service.dart';
+import '../../domain/services/task_grouping_service.dart';
 
 /// 待处理任务页状态。
 class PendingTasksState {
   const PendingTasksState({
     this.isLoading = true,
+    this.isRefreshing = false,
     this.isLoadingMore = false,
     this.hasMore = false,
     this.errorMessage,
-    this.groups = const <PendingTaskGroup>[],
+    this.groups = const <TaskDateGroup>[],
     this.stats = TaskStats.empty,
   });
 
   final bool isLoading;
+
+  /// 静默刷新中（保留旧数据，刷新按钮显示加载态）。
+  final bool isRefreshing;
 
   /// 是否正在加载更多（分页加载）。
   final bool isLoadingMore;
@@ -29,24 +36,30 @@ class PendingTasksState {
   /// 是否还有更多未展示的待处理记录。
   final bool hasMore;
   final String? errorMessage;
-  final List<PendingTaskGroup> groups;
+
+  /// 按自然日分组后的任务列表。
+  final List<TaskDateGroup> groups;
   final TaskStats stats;
 
-  int get totalOpen =>
+  int get totalOpen => stats.totalOpen;
+
+  int get loadedCount =>
       groups.fold<int>(0, (sum, group) => sum + group.tasks.length);
 
   bool get isEmpty => !isLoading && errorMessage == null && groups.isEmpty;
 
   PendingTasksState copyWith({
     bool? isLoading,
+    bool? isRefreshing,
     bool? isLoadingMore,
     bool? hasMore,
     String? Function()? errorMessage,
-    List<PendingTaskGroup>? groups,
+    List<TaskDateGroup>? groups,
     TaskStats? stats,
   }) {
     return PendingTasksState(
       isLoading: isLoading ?? this.isLoading,
+      isRefreshing: isRefreshing ?? this.isRefreshing,
       isLoadingMore: isLoadingMore ?? this.isLoadingMore,
       hasMore: hasMore ?? this.hasMore,
       errorMessage: errorMessage != null ? errorMessage() : this.errorMessage,
@@ -57,31 +70,64 @@ class PendingTasksState {
 }
 
 /// 待处理任务列表状态管理。
+///
+/// 数据来源始终是 SQLite：任务变更通知触发后重新查询，
+/// 分组数量来自数据库统计，而不是当前已加载数量。
 class PendingTasksNotifier extends Notifier<PendingTasksState> {
-  /// 待处理列表单页容量，超出后通过「加载更多」继续查询。
-  static const int _pageSize = 50;
-
-  int _limit = _pageSize;
+  int _limit = AppConstants.pendingPageSize;
+  bool _busy = false;
 
   @override
   PendingTasksState build() {
+    final subscription = ref
+        .watch(taskChangeNotifierProvider)
+        .changes
+        .listen((_) => refresh(silent: true));
+    ref.onDispose(subscription.cancel);
     Future<void>.microtask(refresh);
     return const PendingTasksState();
   }
 
-  Future<void> refresh() async {
-    final repository = ref.read(taskRepositoryProvider);
+  /// 重新查询并分组。
+  ///
+  /// [silent] 为 `true` 时保留旧数据，仅显示刷新态；
+  /// [syncReminders] 为 `true` 时先补齐周期记录并校准通知（用户主动刷新）。
+  Future<void> refresh({
+    bool silent = false,
+    bool syncReminders = false,
+  }) async {
+    if (_busy) return;
+    _busy = true;
+    if (!silent) {
+      state = state.copyWith(
+        isLoading: state.groups.isEmpty,
+        isRefreshing: state.groups.isNotEmpty,
+        errorMessage: () => null,
+      );
+    } else {
+      state = state.copyWith(isRefreshing: true);
+    }
+
     try {
+      if (syncReminders) {
+        // 幂等：不会重复创建周期记录或重复注册通知。
+        await ref.read(taskServiceProvider).recoverOnStartup();
+      }
+      final repository = ref.read(taskRepositoryProvider);
       // 多取一条用于判断是否还有更多。
       final instances = await repository.openInstances(limit: _limit + 1);
       final stats = await repository.stats();
+      final counts = await repository.countOpenByDay();
       if (!ref.mounted) return;
+
       final hasMore = instances.length > _limit;
       final visible = hasMore ? instances.sublist(0, _limit) : instances;
       state = PendingTasksState(
         isLoading: false,
         hasMore: hasMore,
-        groups: PendingGrouper.group(visible),
+        groups: ref
+            .read(taskGroupingServiceProvider)
+            .group(visible, counts: counts),
         stats: stats,
       );
     } on Object catch (error, stackTrace) {
@@ -89,18 +135,21 @@ class PendingTasksNotifier extends Notifier<PendingTasksState> {
       if (!ref.mounted) return;
       state = state.copyWith(
         isLoading: false,
+        isRefreshing: false,
         isLoadingMore: false,
         errorMessage: () => AppStrings.loadFailed,
       );
+    } finally {
+      _busy = false;
     }
   }
 
-  /// 加载更多待处理记录。
+  /// 加载更多待处理记录，跨页的同一日期会合并为同一分组。
   Future<void> loadMore() async {
     if (!state.hasMore || state.isLoadingMore || state.isLoading) return;
     state = state.copyWith(isLoadingMore: true);
-    _limit += _pageSize;
-    await refresh();
+    _limit += AppConstants.pendingPageSize;
+    await refresh(silent: true);
   }
 }
 
@@ -114,6 +163,7 @@ pendingTasksProvider =
 class AllTasksState {
   const AllTasksState({
     this.isLoading = false,
+    this.isRefreshing = false,
     this.isLoadingMore = false,
     this.errorMessage,
     this.items = const <TaskInstance>[],
@@ -122,6 +172,7 @@ class AllTasksState {
   });
 
   final bool isLoading;
+  final bool isRefreshing;
   final bool isLoadingMore;
   final String? errorMessage;
   final List<TaskInstance> items;
@@ -132,6 +183,7 @@ class AllTasksState {
 
   AllTasksState copyWith({
     bool? isLoading,
+    bool? isRefreshing,
     bool? isLoadingMore,
     String? Function()? errorMessage,
     List<TaskInstance>? items,
@@ -140,6 +192,7 @@ class AllTasksState {
   }) {
     return AllTasksState(
       isLoading: isLoading ?? this.isLoading,
+      isRefreshing: isRefreshing ?? this.isRefreshing,
       isLoadingMore: isLoadingMore ?? this.isLoadingMore,
       errorMessage: errorMessage != null ? errorMessage() : this.errorMessage,
       items: items ?? this.items,
@@ -155,6 +208,11 @@ class AllTasksNotifier extends Notifier<AllTasksState> {
 
   @override
   AllTasksState build() {
+    final subscription = ref
+        .watch(taskChangeNotifierProvider)
+        .changes
+        .listen((_) => load(reset: true));
+    ref.onDispose(subscription.cancel);
     Future<void>.microtask(() => load(reset: true));
     return const AllTasksState(isLoading: true);
   }
@@ -170,7 +228,8 @@ class AllTasksNotifier extends Notifier<AllTasksState> {
         : baseQuery.copyWith(offset: state.items.length);
 
     state = state.copyWith(
-      isLoading: reset,
+      isLoading: reset && state.items.isEmpty,
+      isRefreshing: reset && state.items.isNotEmpty,
       isLoadingMore: !reset,
       errorMessage: () => null,
     );
@@ -191,6 +250,7 @@ class AllTasksNotifier extends Notifier<AllTasksState> {
       if (!ref.mounted) return;
       state = state.copyWith(
         isLoading: false,
+        isRefreshing: false,
         isLoadingMore: false,
         errorMessage: () =>
             reset ? AppStrings.loadFailed : AppStrings.loadMoreFailed,
@@ -222,6 +282,7 @@ class AllTasksNotifier extends Notifier<AllTasksState> {
   /// 一次性应用筛选条件，避免多次重复查询。
   Future<void> applyFilters({
     required Set<TaskStatus> statuses,
+    Set<String> categoryIds = const <String>{},
     DateTime? from,
     DateTime? to,
     RepeatType? repeatType,
@@ -230,6 +291,7 @@ class AllTasksNotifier extends Notifier<AllTasksState> {
     state = state.copyWith(
       query: state.query.copyWith(
         statuses: statuses,
+        categoryIds: categoryIds,
         from: () => from,
         to: () => to,
         repeatType: () => repeatType,
@@ -253,61 +315,67 @@ class AllTasksNotifier extends Notifier<AllTasksState> {
 final NotifierProvider<AllTasksNotifier, AllTasksState> allTasksProvider =
     NotifierProvider<AllTasksNotifier, AllTasksState>(AllTasksNotifier.new);
 
-/// 任务操作服务提供者，供页面直接调用。
+/// 任务操作服务提供者，供页面与 AI 执行器直接调用。
 final Provider<TaskActionController> taskActionControllerProvider =
     Provider<TaskActionController>((ref) => TaskActionController(ref));
 
-/// 统一封装任务写操作，并在成功后刷新两个列表。
+/// 统一封装任务写操作。
+///
+/// 写操作成功后广播 [TaskChangeType]，由各列表自行重新查询数据库，
+/// 避免页面之间各自维护数据副本。
 class TaskActionController {
   TaskActionController(this._ref);
 
   final Ref _ref;
 
-  Future<void> _refreshAll() async {
-    await _ref.read(pendingTasksProvider.notifier).refresh();
-    // 全部任务列表存在缓存，失效后在下次展示时重新加载。
-    _ref.invalidate(allTasksProvider);
+  TaskChangeNotifier get _notifier => _ref.read(taskChangeNotifierProvider);
+
+  void _notify(TaskChangeType type, {Set<String> instanceIds = const {}}) {
+    _notifier.notify(type, instanceIds: instanceIds);
   }
 
   /// 标记完成。
   Future<void> complete(String instanceId) async {
     await _ref.read(taskServiceProvider).completeInstance(instanceId);
-    await _refreshAll();
+    _notify(TaskChangeType.taskCompleted, instanceIds: <String>{instanceId});
   }
 
   /// 延迟提醒。
   Future<void> snooze(String instanceId, SnoozeOption option) async {
     await _ref.read(taskServiceProvider).snoozeInstance(instanceId, option);
-    await _refreshAll();
+    _notify(TaskChangeType.taskSnoozed, instanceIds: <String>{instanceId});
   }
 
   /// 取消本次任务。
   Future<void> cancel(String instanceId) async {
     await _ref.read(taskServiceProvider).cancelInstance(instanceId);
-    await _refreshAll();
+    _notify(TaskChangeType.taskUpdated, instanceIds: <String>{instanceId});
   }
 
   /// 删除任务。
   Future<void> deleteTask(String taskId) async {
     await _ref.read(taskServiceProvider).deleteTask(taskId);
-    await _refreshAll();
+    _notify(TaskChangeType.taskDeleted);
   }
 
   /// 停止重复。
   Future<void> stopRepeat(String taskId) async {
     await _ref.read(taskServiceProvider).stopRepeat(taskId);
-    await _refreshAll();
+    _notify(TaskChangeType.taskUpdated);
   }
 
   /// 创建任务。
-  Future<void> create({
+  Future<TaskDefinition> create({
     required String title,
     String? description,
     required DateTime reminderAt,
     required RepeatType repeatType,
     RepeatRule? repeatRule,
+    String categoryId = 'other',
+    DateTime? expiresAt,
+    int? advanceReminderDays,
   }) async {
-    await _ref
+    final definition = await _ref
         .read(taskServiceProvider)
         .createTask(
           title: title,
@@ -315,8 +383,12 @@ class TaskActionController {
           reminderAt: reminderAt,
           repeatType: repeatType,
           repeatRule: repeatRule,
+          categoryId: categoryId,
+          expiresAt: expiresAt,
+          advanceReminderDays: advanceReminderDays,
         );
-    await _refreshAll();
+    _notify(TaskChangeType.taskCreated);
+    return definition;
   }
 
   /// 修改任务。
@@ -327,6 +399,9 @@ class TaskActionController {
     required DateTime reminderAt,
     required RepeatType repeatType,
     RepeatRule? repeatRule,
+    String? categoryId,
+    DateTime? expiresAt,
+    int? advanceReminderDays,
   }) async {
     await _ref
         .read(taskServiceProvider)
@@ -337,8 +412,50 @@ class TaskActionController {
           reminderAt: reminderAt,
           repeatType: repeatType,
           repeatRule: repeatRule,
+          categoryId: categoryId,
+          expiresAt: expiresAt,
+          advanceReminderDays: advanceReminderDays,
         );
-    await _refreshAll();
+    _notify(TaskChangeType.taskUpdated);
+  }
+
+  /// 生成下次待办。
+  Future<GeneratedTaskResult> generateNext({
+    required String sourceInstanceId,
+    required DateTime reminderAt,
+    DateTime? expiresAt,
+    int? advanceReminderDays,
+    bool completeSource = false,
+    bool allowDuplicate = false,
+  }) async {
+    final result = await _ref
+        .read(taskGenerationServiceProvider)
+        .generate(
+          sourceInstanceId: sourceInstanceId,
+          reminderAt: reminderAt,
+          expiresAt: expiresAt,
+          advanceReminderDays: advanceReminderDays,
+          completeSource: completeSource,
+          allowDuplicate: allowDuplicate,
+        );
+    if (completeSource) {
+      _notify(
+        TaskChangeType.taskCompleted,
+        instanceIds: <String>{sourceInstanceId},
+      );
+    }
+    _notify(
+      TaskChangeType.nextTaskCreated,
+      instanceIds: <String>{result.instance.id},
+    );
+    return result;
+  }
+
+  /// 刷新全部分类相关数据（分类变更后调用）。
+  void notifyCategoryChanged() {
+    _ref.invalidate(taskCategoriesProvider);
+    _ref.invalidate(enabledTaskCategoriesProvider);
+    _notify(TaskChangeType.categoryUpdated);
   }
 }
 

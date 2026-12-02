@@ -22,6 +22,15 @@ class RoutePath {
   /// AI 服务配置。
   static const String aiSettings = '/settings/ai';
 
+  /// 任务分类管理。
+  static const String categories = '/settings/categories';
+
+  /// 新增任务分类。
+  static const String categoryNew = '/settings/categories/new';
+
+  /// 编辑任务分类（参数为分类 ID）。
+  static String categoryEditOf(String id) => '/settings/categories/$id';
+
   /// 任务详情（参数为执行记录 ID）。
   static String taskDetailOf(String instanceId) => '/task/$instanceId';
 
