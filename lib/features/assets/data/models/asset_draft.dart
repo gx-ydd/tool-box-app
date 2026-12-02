@@ -155,7 +155,11 @@ class AssetDraft {
           (json['advance_reminder_days'] as num?)?.toInt() ?? 7,
       attributes: attributes,
       warnings: <String>[...warnings, ..._asStringList(json['warnings'])],
-      sourceRows: _asStringList(json['source_rows']),
+      // 兼容 AI 返回的 source_row_id（单数，V2 紧凑格式）与 source_rows（复数，旧格式）。
+      sourceRows: <String>[
+        ..._asStringList(json['source_rows']),
+        if (_asString(json['source_row_id']) case final String rowId) rowId,
+      ],
     );
   }
 

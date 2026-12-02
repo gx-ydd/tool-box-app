@@ -1,6 +1,6 @@
 # 数据库设计
 
-数据库文件：应用文档目录下 `zodiac_ops.db`，当前版本 `3`。
+数据库文件：应用文档目录下 `zodiac_ops.db`，当前版本 `4`。
 
 - 引擎：SQLite（`sqflite`）
 - 外键：`PRAGMA foreign_keys = ON`（在 `onConfigure` 中开启）
@@ -24,6 +24,9 @@ asset_import_batches (1) ────< (N) assets.last_import_id   -- 仅记录�
 - 删除任务定义采用软删除，历史执行记录与日志保留。
 - 「生成下次待办」产生的任务通过 `source_task_id` / `task_chain_id` 关联，
   删除来源任务**不会**级联删除后续任务。
+- 任务删除是**软删除**：`tasks.deleted_at` / `is_active = 0`，执行记录仍在库中。
+  所有面向列表与统计的查询都必须带 `JOIN tasks t ON t.id = i.task_id AND t.deleted_at IS NULL`，
+  只有按 `task_id` 回溯历史的方法才使用不过滤的查询（见 `TaskInstanceDao` 的两个基础 SELECT）。
 - `asset_task_links` 对 `assets.id` 有外键（`ON DELETE CASCADE`），对 `tasks.id` 无外键：
   任务采用软删除，关联记录需要保留历史。
 - `assets.identity_key` 是去重键（`provider|账号|地域|externalId`），
@@ -113,7 +116,12 @@ CREATE TABLE task_instances (
   expires_at            INTEGER,                        -- v2 本次执行的到期时间
   status                TEXT NOT NULL,
   notification_id       INTEGER,
-  notification_state    TEXT NOT NULL DEFAULT 'none',
+  notification_state    TEXT NOT NULL DEFAULT 'none', -- v3 旧字段，仅兼容读取
+  notification_status   TEXT NOT NULL DEFAULT 'pending', -- v4 六态状态
+  notification_scheduled_at INTEGER,                  -- v4 注册时对应的提醒时间
+  notification_error    TEXT,                         -- v4 失败/降级原因
+  notification_retry_count INTEGER NOT NULL DEFAULT 0,-- v4 连续失败次数
+  notification_last_checked_at INTEGER,               -- v4 最近检查时间
   snooze_count          INTEGER NOT NULL DEFAULT 0,
   completed_at          INTEGER,
   created_at            INTEGER NOT NULL,
@@ -127,6 +135,7 @@ CREATE INDEX idx_instances_reminder   ON task_instances(reminder_at);
 CREATE INDEX idx_instances_task       ON task_instances(task_id);
 CREATE INDEX idx_instances_completed  ON task_instances(completed_at);
 CREATE INDEX idx_instances_category   ON task_instances(category_id);
+CREATE INDEX idx_instances_notification_status ON task_instances(notification_status);
 ```
 
 | 字段 | 说明 |
@@ -135,6 +144,9 @@ CREATE INDEX idx_instances_category   ON task_instances(category_id);
 | `reminder_at` | 实际提醒时间，延迟/改期只改这里 |
 | `category_name_snapshot` | 执行当时的分类名称，分类改名不破坏历史 |
 | `expires_at` | 单次任务才继承到期时间；周期任务不继承同一到期日 |
+| `notification_status` | `pending`/`scheduled`/`deferred`/`failed`/`cancelled`/`expired`，语义见 `NOTIFICATION.md` |
+| `notification_scheduled_at` | 注册通知时对应的 `reminder_at`，用于检测时间漂移 |
+| `notification_error` / `notification_retry_count` | 失败或降级原因与重试次数，供健康检查页展示 |
 
 **唯一索引** `(task_id, scheduled_at)` 是周期记录去重的最终保障。
 
@@ -316,8 +328,8 @@ LIMIT :limit OFFSET :offset;
 
 ## 13. 版本与迁移
 
-- 版本号：`AppConstants.databaseVersion`（当前 `3`）。
-- 建表：`AppDatabase._createLatestSchema`（全新安装直接建 v3 结构）。
+- 版本号：`AppConstants.databaseVersion`（当前 `4`）。
+- 建表：`AppDatabase._createLatestSchema`（全新安装直接建 v4 结构）。
 - 升级：`AppDatabase._migrations`（`目标版本 -> 迁移脚本`），`onUpgrade` 按版本顺序执行，
   每个脚本在 sqflite 提供的同一事务内执行，失败整体回滚。
 - v1 → v2 迁移内容：新增 `task_categories`、`ai_task_operations`；
@@ -326,8 +338,12 @@ LIMIT :limit OFFSET :offset;
 - v2 → v3 迁移内容：只新增 `assets`、`asset_import_batches`、`asset_task_links`
   三张表及索引，**不修改任何已有表与数据**；表定义与全新安装路径复用同一份 SQL，
   迁移语句全部 `IF NOT EXISTS`，重复执行安全。
+- v3 → v4 迁移内容：`task_instances` 追加通知状态五列与
+  `idx_instances_notification_status` 索引；旧 `notification_state`
+  按 `scheduled/failed/cancelled/其他 → pending` 回填六态；
+  已注册但缺少计划时间的记录用 `reminder_at` 补齐 `notification_scheduled_at`。
 - 迁移测试：`test/database_migration_test.dart`（v1 → 最新）、
-  `test/asset_migration_test.dart`（v2 → v3，含历史任务保留与唯一索引生效）。
+  `test/asset_migration_test.dart`（v2 → 最新，含历史任务保留、唯一索引与通知状态回填）。
 - 降级：`onDatabaseDowngradeDelete`（开发期策略，正式环境应改为显式迁移）。
 
 新增版本步骤：递增版本号 → 在 `_migrations` 中追加脚本 → 更新本文档与 `CHANGELOG.md`。

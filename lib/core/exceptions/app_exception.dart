@@ -35,9 +35,12 @@ enum AppErrorType {
 }
 
 class AppException implements Exception {
-  const AppException(this.type, this.message, {this.detail});
+  const AppException(this.type, this.message, {this.detail, this.statusCode});
 
   final AppErrorType type;
+
+  /// HTTP 状态码（仅网络类异常携带），用于区分「参数不被支持」与真实故障。
+  final int? statusCode;
 
   /// 面向用户的可读提示，禁止包含堆栈或敏感信息。
   final String message;

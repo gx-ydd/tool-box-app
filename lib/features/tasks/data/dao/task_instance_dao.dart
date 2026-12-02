@@ -17,7 +17,18 @@ class TaskInstanceDao {
   static const String table = 'task_instances';
 
   /// 统一的基础查询，关联任务定义以补充重复类型。
+  ///
+  /// 只返回「任务定义未被软删除」的记录：删除任务是软删除（写 `deleted_at`），
+  /// 若不过滤，已删除任务的执行记录仍会出现在全部任务、搜索与统计里，
+  /// 表现为「删除成功但列表里还在」。
   static const String _baseSelect = '''
+SELECT i.*, t.repeat_type AS repeat_type
+FROM task_instances i
+INNER JOIN tasks t ON t.id = i.task_id AND t.deleted_at IS NULL
+''';
+
+  /// 不排除软删除任务的基础查询，仅用于按任务 ID 回溯历史。
+  static const String _baseSelectWithDeleted = '''
 SELECT i.*, t.repeat_type AS repeat_type
 FROM task_instances i
 INNER JOIN tasks t ON t.id = i.task_id
@@ -75,22 +86,83 @@ INNER JOIN tasks t ON t.id = i.task_id
     );
   }
 
-  Future<void> updateNotificationState(
+  /// 更新通知调度元数据。
+  ///
+  /// 只写通知相关列，**不修改 `updated_at`**：
+  /// 通知对账属于后台校准，不应触发业务层的并发修改检测。
+  Future<void> updateNotificationStatus(
     String id, {
+    required NotificationStatus status,
     required int? notificationId,
-    required NotificationState state,
-    required DateTime updatedAt,
+    required DateTime? scheduledAt,
+    required String? error,
+    required int retryCount,
+    required DateTime checkedAt,
   }) async {
     await _db.update(
       table,
       <String, Object?>{
         'notification_id': notificationId,
-        'notification_state': state.wire,
-        'updated_at': DateTimeUtils.toUtcMs(updatedAt),
+        'notification_status': status.wire,
+        'notification_scheduled_at': scheduledAt == null
+            ? null
+            : DateTimeUtils.toUtcMs(scheduledAt),
+        'notification_error': error,
+        'notification_retry_count': retryCount,
+        'notification_last_checked_at': DateTimeUtils.toUtcMs(checkedAt),
       },
       where: 'id = ?',
       whereArgs: <Object?>[id],
     );
+  }
+
+  /// 按通知状态统计未处理记录，用于健康检查页。
+  Future<Map<NotificationStatus, int>> countByNotificationStatus() async {
+    final rows = await _db.rawQuery(
+      'SELECT i.notification_status AS status, COUNT(*) AS c '
+      'FROM task_instances i '
+      'INNER JOIN tasks t ON t.id = i.task_id AND t.deleted_at IS NULL '
+      "WHERE i.status IN ('pending','snoozed') GROUP BY i.notification_status",
+    );
+    final result = <NotificationStatus, int>{};
+    for (final row in rows) {
+      final status = NotificationStatus.fromWire(row['status'] as String?);
+      result[status] = (row['c'] as int?) ?? 0;
+    }
+    return result;
+  }
+
+  /// 最近调度失败的记录，按检查时间倒序。
+  Future<List<TaskInstance>> findNotificationFailures({int limit = 20}) async {
+    final rows = await _db.rawQuery(
+      '$_baseSelect WHERE i.notification_status = ? '
+      'ORDER BY i.notification_last_checked_at DESC LIMIT ?',
+      <Object?>[NotificationStatus.failed.wire, limit],
+    );
+    return rows.map(TaskInstance.fromMap).toList(growable: false);
+  }
+
+  /// 下一次计划提醒时间（仅未处理且晚于 [after] 的记录）。
+  Future<DateTime?> nextOpenReminderAt({DateTime? after}) async {
+    final rows = await _db.rawQuery(
+      'SELECT MIN(i.reminder_at) AS next_at FROM task_instances i '
+      'INNER JOIN tasks t ON t.id = i.task_id AND t.deleted_at IS NULL '
+      "WHERE i.status IN ('pending','snoozed') AND i.reminder_at > ?",
+      <Object?>[DateTimeUtils.toUtcMs(after ?? DateTime.now())],
+    );
+    final value = rows.first['next_at'] as int?;
+    return value == null ? null : DateTimeUtils.fromUtcMs(value);
+  }
+
+  /// 未来需要提醒的未处理记录数量。
+  Future<int> countOpenFuture({DateTime? after}) async {
+    final rows = await _db.rawQuery(
+      'SELECT COUNT(*) AS c FROM task_instances i '
+      'INNER JOIN tasks t ON t.id = i.task_id AND t.deleted_at IS NULL '
+      "WHERE i.status IN ('pending','snoozed') AND i.reminder_at > ?",
+      <Object?>[DateTimeUtils.toUtcMs(after ?? DateTime.now())],
+    );
+    return (rows.first['c'] as int?) ?? 0;
   }
 
   Future<TaskInstance?> findById(String id) async {
@@ -107,7 +179,7 @@ INNER JOIN tasks t ON t.id = i.task_id
     DateTime scheduledAt,
   ) async {
     final rows = await _db.rawQuery(
-      '$_baseSelect WHERE i.task_id = ? AND i.scheduled_at = ? LIMIT 1',
+      '$_baseSelectWithDeleted WHERE i.task_id = ? AND i.scheduled_at = ? LIMIT 1',
       <Object?>[taskId, DateTimeUtils.toUtcMs(scheduledAt)],
     );
     if (rows.isEmpty) return null;
@@ -117,7 +189,8 @@ INNER JOIN tasks t ON t.id = i.task_id
   /// 任务最近一条执行记录（按计划时间倒序）。
   Future<TaskInstance?> findLatestByTask(String taskId) async {
     final rows = await _db.rawQuery(
-      '$_baseSelect WHERE i.task_id = ? ORDER BY i.scheduled_at DESC LIMIT 1',
+      '$_baseSelectWithDeleted WHERE i.task_id = ? '
+      'ORDER BY i.scheduled_at DESC LIMIT 1',
       <Object?>[taskId],
     );
     if (rows.isEmpty) return null;
@@ -129,7 +202,8 @@ INNER JOIN tasks t ON t.id = i.task_id
     int limit = 100,
   }) async {
     final rows = await _db.rawQuery(
-      '$_baseSelect WHERE i.task_id = ? ORDER BY i.scheduled_at DESC LIMIT ?',
+      '$_baseSelectWithDeleted WHERE i.task_id = ? '
+      'ORDER BY i.scheduled_at DESC LIMIT ?',
       <Object?>[taskId, limit],
     );
     return rows.map(TaskInstance.fromMap).toList(growable: false);
@@ -219,7 +293,8 @@ INNER JOIN tasks t ON t.id = i.task_id
     );
     final rows = await _db.rawQuery(
       'SELECT COUNT(*) AS c FROM task_instances i '
-      'INNER JOIN tasks t ON t.id = i.task_id ${clause.sql}',
+      'INNER JOIN tasks t ON t.id = i.task_id AND t.deleted_at IS NULL '
+      '${clause.sql}',
       clause.args,
     );
     return (rows.first['c'] as int?) ?? 0;
@@ -235,14 +310,19 @@ INNER JOIN tasks t ON t.id = i.task_id
     final rows = await _db.rawQuery(
       '''
 SELECT
-  (SELECT COUNT(*) FROM task_instances
-     WHERE status IN ('pending','snoozed') AND reminder_at BETWEEN ? AND ?) AS pending_today,
-  (SELECT COUNT(*) FROM task_instances
-     WHERE status IN ('pending','snoozed') AND reminder_at < ?) AS overdue,
-  (SELECT COUNT(*) FROM task_instances
-     WHERE status = 'completed' AND completed_at BETWEEN ? AND ?) AS completed_today,
-  (SELECT COUNT(*) FROM task_instances
-     WHERE status IN ('pending','snoozed')) AS total_open
+  (SELECT COUNT(*) FROM task_instances i
+     INNER JOIN tasks t ON t.id = i.task_id AND t.deleted_at IS NULL
+     WHERE i.status IN ('pending','snoozed')
+       AND i.reminder_at BETWEEN ? AND ?) AS pending_today,
+  (SELECT COUNT(*) FROM task_instances i
+     INNER JOIN tasks t ON t.id = i.task_id AND t.deleted_at IS NULL
+     WHERE i.status IN ('pending','snoozed') AND i.reminder_at < ?) AS overdue,
+  (SELECT COUNT(*) FROM task_instances i
+     INNER JOIN tasks t ON t.id = i.task_id AND t.deleted_at IS NULL
+     WHERE i.status = 'completed' AND i.completed_at BETWEEN ? AND ?) AS completed_today,
+  (SELECT COUNT(*) FROM task_instances i
+     INNER JOIN tasks t ON t.id = i.task_id AND t.deleted_at IS NULL
+     WHERE i.status IN ('pending','snoozed')) AS total_open
 ''',
       <Object?>[start, end, nowMs, start, end],
     );
@@ -258,8 +338,9 @@ SELECT
   /// 全部未处理记录数量，用于分页判断与概览。
   Future<int> countOpen() async {
     final rows = await _db.rawQuery(
-      'SELECT COUNT(*) AS c FROM task_instances '
-      "WHERE status IN ('pending','snoozed')",
+      'SELECT COUNT(*) AS c FROM task_instances i '
+      'INNER JOIN tasks t ON t.id = i.task_id AND t.deleted_at IS NULL '
+      "WHERE i.status IN ('pending','snoozed')",
     );
     return (rows.first['c'] as int?) ?? 0;
   }
@@ -270,10 +351,11 @@ SELECT
   /// 用于保证分组头部的数量来自统计结果而非当前已加载数据。
   Future<Map<String, int>> countOpenByDay() async {
     final rows = await _db.rawQuery('''
-SELECT strftime('%Y-%m-%d', reminder_at / 1000, 'unixepoch', 'localtime') AS day,
+SELECT strftime('%Y-%m-%d', i.reminder_at / 1000, 'unixepoch', 'localtime') AS day,
        COUNT(*) AS c
-FROM task_instances
-WHERE status IN ('pending','snoozed')
+FROM task_instances i
+INNER JOIN tasks t ON t.id = i.task_id AND t.deleted_at IS NULL
+WHERE i.status IN ('pending','snoozed')
 GROUP BY day
 ''');
     return <String, int>{
@@ -287,15 +369,17 @@ GROUP BY day
     final args = <Object?>[];
     var where = 'WHERE 1 = 1';
     if (from != null) {
-      where += ' AND scheduled_at >= ?';
+      where += ' AND i.scheduled_at >= ?';
       args.add(DateTimeUtils.toUtcMs(from));
     }
     if (to != null) {
-      where += ' AND scheduled_at <= ?';
+      where += ' AND i.scheduled_at <= ?';
       args.add(DateTimeUtils.toUtcMs(to));
     }
     final rows = await _db.rawQuery(
-      'SELECT status, COUNT(*) AS c FROM task_instances $where GROUP BY status',
+      'SELECT i.status AS status, COUNT(*) AS c FROM task_instances i '
+      'INNER JOIN tasks t ON t.id = i.task_id AND t.deleted_at IS NULL '
+      '$where GROUP BY i.status',
       args,
     );
     return <String, int>{
@@ -322,7 +406,7 @@ GROUP BY day
     if (taskIds.isEmpty) return const <TaskInstance>[];
     final placeholders = List.filled(taskIds.length, '?').join(',');
     final rows = await _db.rawQuery(
-      '$_baseSelect WHERE i.task_id IN ($placeholders) '
+      '$_baseSelectWithDeleted WHERE i.task_id IN ($placeholders) '
       'ORDER BY i.scheduled_at ASC',
       taskIds,
     );

@@ -5,6 +5,7 @@ import '../../../../core/exceptions/app_exception.dart';
 import '../../../../core/services/image_source_service.dart';
 import '../../../../core/utils/logger_utils.dart';
 import '../../data/models/asset_draft.dart';
+import '../../domain/services/asset_ai_parser.dart';
 import '../../domain/services/asset_import_service.dart';
 import '../../domain/services/asset_recognition_service.dart';
 import 'asset_providers.dart';
@@ -20,10 +21,12 @@ class AssetScanState {
     this.drafts = const <AssetDraft>[],
     this.batchId,
     this.errorMessage,
+    this.aiRawResponse,
     this.warnings = const <String>[],
     this.importing = false,
     this.allowDuplicateCreation = false,
     this.createRenewalTasks = true,
+    this.statistics,
   });
 
   final RecognitionStage stage;
@@ -40,6 +43,10 @@ class AssetScanState {
   final String? batchId;
 
   final String? errorMessage;
+
+  /// AI 返回非 JSON 时的原始内容，供用户在界面上查看并反馈。
+  final String? aiRawResponse;
+
   final List<String> warnings;
 
   /// 导入进行中，用于禁用按钮防止重复提交。
@@ -50,6 +57,9 @@ class AssetScanState {
 
   /// 导入后是否为有到期时间的资产自动创建续费提醒。
   final bool createRenewalTasks;
+
+  /// V2 分析统计指标（OCR 字符数/压缩比/Token/批次进度等）。
+  final AnalysisStatistics? statistics;
 
   bool get isBusy =>
       stage == RecognitionStage.recognizing ||
@@ -83,10 +93,12 @@ class AssetScanState {
     List<AssetDraft>? drafts,
     String? Function()? batchId,
     String? Function()? errorMessage,
+    String? Function()? aiRawResponse,
     List<String>? warnings,
     bool? importing,
     bool? allowDuplicateCreation,
     bool? createRenewalTasks,
+    AnalysisStatistics? Function()? statistics,
   }) {
     return AssetScanState(
       stage: stage ?? this.stage,
@@ -97,11 +109,15 @@ class AssetScanState {
       drafts: drafts ?? this.drafts,
       batchId: batchId != null ? batchId() : this.batchId,
       errorMessage: errorMessage != null ? errorMessage() : this.errorMessage,
+      aiRawResponse: aiRawResponse != null
+          ? aiRawResponse()
+          : this.aiRawResponse,
       warnings: warnings ?? this.warnings,
       importing: importing ?? this.importing,
       allowDuplicateCreation:
           allowDuplicateCreation ?? this.allowDuplicateCreation,
       createRenewalTasks: createRenewalTasks ?? this.createRenewalTasks,
+      statistics: statistics != null ? statistics() : this.statistics,
     );
   }
 }
@@ -189,7 +205,9 @@ class AssetScanController extends Notifier<AssetScanState> {
       drafts: const <AssetDraft>[],
       batchId: () => null,
       errorMessage: () => null,
+      aiRawResponse: () => null,
       warnings: const <String>[],
+      statistics: () => null,
     );
 
     try {
@@ -282,6 +300,7 @@ class AssetScanController extends Notifier<AssetScanState> {
     state = state.copyWith(
       stage: RecognitionStage.analyzing,
       errorMessage: () => null,
+      aiRawResponse: () => null,
     );
 
     try {
@@ -309,8 +328,16 @@ class AssetScanController extends Notifier<AssetScanState> {
         drafts: result.drafts,
         batchId: () => batchId,
         warnings: warnings,
+        statistics: () => result.statistics,
       );
       return true;
+    } on AssetAiFormatException catch (error) {
+      state = state.copyWith(
+        stage: RecognitionStage.awaitingApproval,
+        errorMessage: () => error.message,
+        aiRawResponse: () => error.rawResponse,
+      );
+      return false;
     } on AppException catch (error) {
       state = state.copyWith(
         stage: RecognitionStage.awaitingApproval,

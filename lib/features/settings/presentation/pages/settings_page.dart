@@ -111,6 +111,13 @@ class SettingsPage extends ConsumerWidget {
                     child: const Text('申请'),
                   ),
                 ),
+                ListTile(
+                  leading: const Icon(Icons.health_and_safety_outlined),
+                  title: const Text('提醒健康检查'),
+                  subtitle: const Text('权限、精确闹钟、调度数量与异常记录'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push(RoutePath.notificationHealth),
+                ),
                 if (PlatformUtils.isAndroid)
                   ListTile(
                     leading: const Icon(Icons.alarm_on_outlined),
@@ -120,15 +127,26 @@ class SettingsPage extends ConsumerWidget {
                           ? '已允许精确提醒'
                           : AppStrings.exactAlarmDenied,
                     ),
-                    trailing: TextButton(
-                      onPressed: () async {
-                        await ref
-                            .read(notificationServiceProvider)
-                            .requestExactAlarmPermission();
-                        ref.invalidate(notificationStatusProvider);
-                      },
-                      child: const Text('去设置'),
-                    ),
+                    trailing:
+                        (notificationStatus.value?.exactAlarmAllowed ?? false)
+                        ? const Text('已授权')
+                        : TextButton(
+                            onPressed: () async {
+                              final result = await ref
+                                  .read(notificationServiceProvider)
+                                  .requestExactAlarmPermission();
+                              ref.invalidate(notificationStatusProvider);
+                              if (!context.mounted) return;
+                              showAppSnack(
+                                context,
+                                result.message,
+                                isError:
+                                    result.outcome ==
+                                    ExactAlarmRequestOutcome.failed,
+                              );
+                            },
+                            child: const Text('去设置'),
+                          ),
                   ),
               ],
             ),

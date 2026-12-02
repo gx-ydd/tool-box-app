@@ -25,15 +25,27 @@ class LlmToolCall {
 class LlmResponse {
   const LlmResponse({
     this.content = '',
+    this.reasoningContent = '',
     this.toolCalls = const <LlmToolCall>[],
     this.finishReason,
   });
 
   final String content;
+
+  /// 推理模型单独返回的思考内容（`reasoning_content`）。
+  ///
+  /// 部分服务会把全部输出放在这里、正文为空；
+  /// 连接测试与结构化解析需要区分这两种情况。
+  final String reasoningContent;
+
   final List<LlmToolCall> toolCalls;
   final String? finishReason;
 
   bool get hasToolCalls => toolCalls.isNotEmpty;
+
+  /// 只有推理内容、没有正文（常见于推理模型 + 很小的 max_tokens）。
+  bool get isReasoningOnly =>
+      content.trim().isEmpty && reasoningContent.trim().isNotEmpty;
 }
 
 /// OpenAI 兼容接口客户端。
@@ -80,6 +92,7 @@ class OpenAiClient {
     required List<Map<String, dynamic>> messages,
     List<Map<String, dynamic>>? tools,
     bool? stream,
+    Map<String, dynamic>? responseFormat,
     void Function(String delta)? onDelta,
     CancelToken? cancelToken,
   }) async {
@@ -92,6 +105,7 @@ class OpenAiClient {
       if (useStream) 'stream': true,
       if (tools != null && tools.isNotEmpty) 'tools': tools,
       if (tools != null && tools.isNotEmpty) 'tool_choice': 'auto',
+      'response_format': ?responseFormat,
     };
 
     final timeout = Duration(seconds: config.timeoutSeconds);
@@ -179,7 +193,14 @@ class OpenAiClient {
       cancelToken: cancelToken,
     );
     final reply = response.content.trim();
-    return reply.isEmpty ? '连接成功' : reply;
+    if (reply.isNotEmpty) return reply;
+    if (response.isReasoningOnly) {
+      // 推理模型在 16 token 预算下只会输出思考内容，正文为空。
+      // 能拿到 200 响应即证明地址、密钥与模型可用，因此判定为连接成功。
+      return '连接成功（该模型返回了推理内容、正文为空，属于推理模型的正常表现；'
+          '资产识别等结构化功能建议使用普通对话模型）';
+    }
+    return '连接成功（模型未返回文本内容）';
   }
 
   LlmResponse _parseJson(dynamic data) {
@@ -206,7 +227,10 @@ class OpenAiClient {
     }
     final choice = choices.first as Map<String, dynamic>;
     final message = choice['message'] as Map<String, dynamic>?;
-    final content = (message?['content'] as String?) ?? '';
+    final content = _extractContent(message?['content']);
+    final reasoning = _extractContent(
+      message?['reasoning_content'] ?? message?['reasoning'],
+    );
     final rawToolCalls = message?['tool_calls'];
     final toolCalls = <LlmToolCall>[];
     if (rawToolCalls is List) {
@@ -227,6 +251,7 @@ class OpenAiClient {
 
     return LlmResponse(
       content: content,
+      reasoningContent: reasoning,
       toolCalls: toolCalls,
       finishReason: choice['finish_reason'] as String?,
     );
@@ -242,6 +267,7 @@ class OpenAiClient {
     }
 
     final buffer = StringBuffer();
+    final reasoningBuffer = StringBuffer();
     final accumulators = <int, _ToolCallAccumulator>{};
     String? finishReason;
 
@@ -287,6 +313,11 @@ class OpenAiClient {
         onDelta?.call(content);
       }
 
+      final reasoning = delta['reasoning_content'] ?? delta['reasoning'];
+      if (reasoning is String && reasoning.isNotEmpty) {
+        reasoningBuffer.write(reasoning);
+      }
+
       final toolCalls = delta['tool_calls'];
       if (toolCalls is List) {
         for (final item in toolCalls) {
@@ -303,12 +334,37 @@ class OpenAiClient {
 
     return LlmResponse(
       content: buffer.toString(),
+      reasoningContent: reasoningBuffer.toString(),
       toolCalls: accumulators.values
           .where((item) => item.name.isNotEmpty)
           .map((item) => item.toToolCall())
           .toList(growable: false),
       finishReason: finishReason,
     );
+  }
+
+  /// 兼容 `content` 为字符串、字符串数组或多模态片段数组的返回形式。
+  String _extractContent(Object? value) {
+    if (value is String) return value;
+    if (value is List) {
+      final buffer = StringBuffer();
+      for (final item in value) {
+        if (item is String) {
+          buffer.write(item);
+          continue;
+        }
+        if (item is Map) {
+          final text = item['text'];
+          if (text is String) {
+            buffer.write(text);
+          } else if (text is Map && text['value'] is String) {
+            buffer.write(text['value'] as String);
+          }
+        }
+      }
+      return buffer.toString();
+    }
+    return '';
   }
 
   String? _errorMessage(Object? error) {
@@ -340,6 +396,7 @@ class OpenAiClient {
         AppErrorType.unauthorized,
         'API Key 无效或没有访问权限，请检查配置',
         detail: detail,
+        statusCode: status,
       );
     }
     if (status == 402) {
@@ -347,6 +404,7 @@ class OpenAiClient {
         AppErrorType.insufficientQuota,
         '账户余额不足，请充值后重试',
         detail: detail,
+        statusCode: status,
       );
     }
     if (status == 429) {
@@ -354,6 +412,7 @@ class OpenAiClient {
         AppErrorType.rateLimited,
         '请求过于频繁或额度受限，请稍后再试',
         detail: detail,
+        statusCode: status,
       );
     }
     if (status == 404) {
@@ -361,6 +420,7 @@ class OpenAiClient {
         AppErrorType.server,
         '接口地址或模型不存在，请检查 Base URL 与模型名称',
         detail: detail,
+        statusCode: status,
       );
     }
     if (status != null && status >= 500) {
@@ -368,6 +428,7 @@ class OpenAiClient {
         AppErrorType.server,
         'AI 服务暂时不可用（$status），请稍后重试',
         detail: detail,
+        statusCode: status,
       );
     }
     if (status != null) {
@@ -375,6 +436,7 @@ class OpenAiClient {
         AppErrorType.server,
         serverMessage == null ? 'AI 请求失败（$status）' : 'AI 请求失败：$serverMessage',
         detail: detail,
+        statusCode: status,
       );
     }
 

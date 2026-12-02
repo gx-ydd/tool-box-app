@@ -77,6 +77,10 @@ class PendingTasksNotifier extends Notifier<PendingTasksState> {
   int _limit = AppConstants.pendingPageSize;
   bool _busy = false;
 
+  /// 刷新期间又有变更事件时置位，当前刷新结束后补一次，
+  /// 避免「刚保存就返回、刷新被 _busy 挡掉」导致列表不更新。
+  bool _pendingRefresh = false;
+
   @override
   PendingTasksState build() {
     final subscription = ref
@@ -96,7 +100,10 @@ class PendingTasksNotifier extends Notifier<PendingTasksState> {
     bool silent = false,
     bool syncReminders = false,
   }) async {
-    if (_busy) return;
+    if (_busy) {
+      _pendingRefresh = true;
+      return;
+    }
     _busy = true;
     if (!silent) {
       state = state.copyWith(
@@ -141,6 +148,12 @@ class PendingTasksNotifier extends Notifier<PendingTasksState> {
       );
     } finally {
       _busy = false;
+      if (_pendingRefresh) {
+        _pendingRefresh = false;
+        if (ref.mounted) {
+          Future<void>.microtask(() => refresh(silent: true));
+        }
+      }
     }
   }
 
@@ -206,6 +219,9 @@ class AllTasksState {
 class AllTasksNotifier extends Notifier<AllTasksState> {
   bool _busy = false;
 
+  /// 与待处理列表同理：刷新期间的变更事件在当前刷新结束后补一次。
+  bool _pendingRefresh = false;
+
   @override
   AllTasksState build() {
     final subscription = ref
@@ -219,7 +235,10 @@ class AllTasksNotifier extends Notifier<AllTasksState> {
 
   /// 重新加载第一页。
   Future<void> load({bool reset = true}) async {
-    if (_busy) return;
+    if (_busy) {
+      if (reset) _pendingRefresh = true;
+      return;
+    }
     _busy = true;
 
     final baseQuery = state.query;
@@ -257,6 +276,12 @@ class AllTasksNotifier extends Notifier<AllTasksState> {
       );
     } finally {
       _busy = false;
+      if (_pendingRefresh) {
+        _pendingRefresh = false;
+        if (ref.mounted) {
+          Future<void>.microtask(() => load(reset: true));
+        }
+      }
     }
   }
 

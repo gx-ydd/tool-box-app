@@ -6,6 +6,7 @@ import '../../../../app/providers/app_providers.dart';
 import '../../../../app/router/route_path.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/constants/app_strings.dart';
+import '../../../../core/services/notification_service.dart';
 import '../../../../core/utils/date_time_utils.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../../../../core/widgets/app_states.dart';
@@ -471,7 +472,9 @@ class _DateGroupHeader extends StatelessWidget {
   }
 }
 
-/// 通知权限提示横幅。
+/// 通知权限 / 精确闹钟提示横幅。
+///
+/// 权限正常时自动隐藏；精确闹钟被撤销时也会出现（提醒仍会送达，但可能延后）。
 class _NotificationBanner extends ConsumerWidget {
   const _NotificationBanner();
 
@@ -479,7 +482,12 @@ class _NotificationBanner extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final status = ref.watch(notificationStatusProvider);
     final value = status.value;
-    if (value == null || !value.platformSupported || value.granted) {
+    if (value == null || !value.platformSupported) {
+      return const SizedBox.shrink();
+    }
+    final needsPermission = !value.granted;
+    final needsExactAlarm = value.granted && !value.exactAlarmAllowed;
+    if (!needsPermission && !needsExactAlarm) {
       return const SizedBox.shrink();
     }
 
@@ -497,16 +505,20 @@ class _NotificationBanner extends ConsumerWidget {
       child: Row(
         children: <Widget>[
           Icon(
-            Icons.notifications_off_outlined,
+            needsPermission
+                ? Icons.notifications_off_outlined
+                : Icons.alarm_off_outlined,
             size: 18,
             color: theme.colorScheme.onErrorContainer,
           ),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text(
-              value.exactAlarmAllowed
-                  ? AppStrings.notificationDenied
-                  : '${AppStrings.notificationDenied}，${AppStrings.exactAlarmDenied}',
+              needsPermission
+                  ? (value.exactAlarmAllowed
+                        ? AppStrings.notificationDenied
+                        : '${AppStrings.notificationDenied}，${AppStrings.exactAlarmDenied}')
+                  : AppStrings.exactAlarmDenied,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onErrorContainer,
               ),
@@ -515,21 +527,37 @@ class _NotificationBanner extends ConsumerWidget {
           TextButton(
             onPressed: () async {
               final service = ref.read(notificationServiceProvider);
-              final granted = await service.requestPermission();
-              if (!context.mounted) return;
-              if (!granted) {
-                await service.requestExactAlarmPermission();
+              if (needsPermission) {
+                final granted = await service.requestPermission();
+                ref.invalidate(notificationStatusProvider);
+                if (!granted) {
+                  if (context.mounted) {
+                    showAppSnack(
+                      context,
+                      AppStrings.notificationDenied,
+                      isError: true,
+                    );
+                  }
+                  return;
+                }
               }
+              final result = await service.requestExactAlarmPermission();
               ref.invalidate(notificationStatusProvider);
-              if (!granted && context.mounted) {
+              if (context.mounted) {
                 showAppSnack(
                   context,
-                  AppStrings.notificationDenied,
-                  isError: true,
+                  result.message,
+                  isError: result.outcome == ExactAlarmRequestOutcome.failed,
                 );
               }
             },
-            child: const Text(AppStrings.notificationDeniedAction),
+            child: Text(
+              needsPermission ? AppStrings.notificationDeniedAction : '去开启精确',
+            ),
+          ),
+          TextButton(
+            onPressed: () => context.push(RoutePath.notificationHealth),
+            child: const Text('检查'),
           ),
         ],
       ),

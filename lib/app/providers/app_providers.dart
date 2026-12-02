@@ -7,12 +7,12 @@ import '../../core/services/notification_service.dart';
 import '../../core/services/ocr_service.dart';
 import '../../core/services/secure_storage_service.dart';
 import '../../core/services/storage_service.dart';
+import '../../core/services/system_settings_service.dart';
 import '../../core/services/timezone_service.dart';
 import '../../features/ai_assistant/data/dao/ai_task_operation_dao.dart';
 import '../../features/ai_assistant/data/dao/chat_dao.dart';
 import '../../features/ai_assistant/data/repositories/ai_config_repository.dart';
 import '../../features/ai_assistant/domain/ai_chat_engine.dart';
-import '../../features/ai_assistant/domain/ai_text_client.dart';
 import '../../features/ai_assistant/domain/ai_tool_registry.dart';
 import '../../features/ai_assistant/domain/local_task_query_service.dart';
 import '../../features/ai_assistant/domain/openai_client.dart';
@@ -22,12 +22,19 @@ import '../../features/ai_assistant/domain/services/ai_task_operation_service.da
 import '../../features/assets/data/dao/asset_dao.dart';
 import '../../features/assets/data/dao/asset_import_batch_dao.dart';
 import '../../features/assets/data/repositories/asset_repository.dart';
+import '../../features/assets/domain/services/asset_ai_batch_processor.dart';
+import '../../features/assets/domain/services/asset_ai_client.dart';
+import '../../features/assets/domain/services/asset_ai_diagnostics.dart';
 import '../../features/assets/domain/services/asset_ai_parser.dart';
+import '../../features/assets/domain/services/asset_ai_budget.dart';
 import '../../features/assets/domain/services/asset_evidence_validator.dart';
 import '../../features/assets/domain/services/asset_field_extractor.dart';
 import '../../features/assets/domain/services/asset_import_service.dart';
+import '../../features/assets/domain/services/asset_local_parser.dart';
 import '../../features/assets/domain/services/asset_recognition_service.dart';
+import '../../features/assets/domain/services/asset_result_merger.dart';
 import '../../features/assets/domain/services/asset_task_link_service.dart';
+import '../../features/assets/domain/services/ocr_data_optimizer.dart';
 import '../../features/tasks/data/dao/task_action_log_dao.dart';
 import '../../features/tasks/data/dao/task_category_dao.dart';
 import '../../features/tasks/data/dao/task_dao.dart';
@@ -35,6 +42,7 @@ import '../../features/tasks/data/dao/task_instance_dao.dart';
 import '../../features/tasks/data/models/task_category.dart';
 import '../../features/tasks/data/repositories/task_category_repository.dart';
 import '../../features/tasks/data/repositories/task_repository.dart';
+import '../../features/tasks/domain/services/notification_reconcile_service.dart';
 import '../../features/tasks/domain/services/recurrence_service.dart';
 import '../../features/tasks/domain/services/reminder_scheduler.dart';
 import '../../features/tasks/domain/services/reminder_strategy_service.dart';
@@ -70,6 +78,10 @@ final Provider<NotificationService> notificationServiceProvider =
       (ref) => throw StateError('notificationServiceProvider 必须在 main 中注入'),
     );
 
+/// 系统设置跳转与电池优化/后台限制检测（原生 MethodChannel）。
+final Provider<SystemSettingsService> systemSettingsServiceProvider =
+    Provider<SystemSettingsService>((ref) => const SystemSettingsService());
+
 // ---------------------------------------------------------------- 任务相关
 
 final Provider<TaskDao> taskDaoProvider = Provider<TaskDao>(
@@ -97,6 +109,17 @@ final Provider<ReminderScheduler> reminderSchedulerProvider =
         notificationService: ref.watch(notificationServiceProvider),
       ),
     );
+
+/// 通知对账服务：启动、回前台、任务变更与手动刷新时校准系统通知。
+final Provider<NotificationReconcileService>
+notificationReconcileServiceProvider = Provider<NotificationReconcileService>(
+  (ref) => NotificationReconcileService(
+    instanceDao: ref.watch(taskInstanceDaoProvider),
+    scheduler: ref.watch(reminderSchedulerProvider),
+    notificationService: ref.watch(notificationServiceProvider),
+    storageService: ref.watch(storageServiceProvider),
+  ),
+);
 
 final Provider<TaskCategoryDao> taskCategoryDaoProvider =
     Provider<TaskCategoryDao>(
@@ -147,6 +170,7 @@ final Provider<TaskService> taskServiceProvider = Provider<TaskService>(
     logDao: ref.watch(taskActionLogDaoProvider),
     recurrenceService: ref.watch(recurrenceServiceProvider),
     reminderScheduler: ref.watch(reminderSchedulerProvider),
+    reconcileService: ref.watch(notificationReconcileServiceProvider),
     timezoneService: ref.watch(timezoneServiceProvider),
     categoryService: ref.watch(taskCategoryServiceProvider),
   ),
@@ -306,20 +330,61 @@ final Provider<AssetFieldExtractor> assetFieldExtractorProvider =
 final Provider<AssetEvidenceValidator> assetEvidenceValidatorProvider =
     Provider<AssetEvidenceValidator>((ref) => const AssetEvidenceValidator());
 
-/// 复用用户已配置的 OpenAI 兼容服务做一次性结构化分析。
-final Provider<AiTextClient> aiTextClientProvider = Provider<AiTextClient>(
-  (ref) => OpenAiTextClient(
+/// OCR 数据优化器：把完整 OCR 数据清洗为紧凑 TSV，去除坐标与重复字段。
+final Provider<OcrDataOptimizer> ocrDataOptimizerProvider =
+    Provider<OcrDataOptimizer>((ref) => const OcrDataOptimizer());
+
+/// 本地规则解析器：高置信度字段直接生成草稿，不确定的行送 AI。
+final Provider<AssetLocalParser> assetLocalParserProvider =
+    Provider<AssetLocalParser>((ref) => AssetLocalParser());
+
+/// 资产识别诊断收集器：Debug 环境记录各阶段字符数/Token/批次/错误。
+final Provider<AssetAiDiagnostics> assetAiDiagnosticsProvider =
+    Provider<AssetAiDiagnostics>((ref) => AssetAiDiagnostics());
+
+/// Token 预算服务：从用户 AI 配置中读取预算参数（向后兼容，未配置时用默认）。
+final Provider<AiTokenBudgetService> aiTokenBudgetServiceProvider =
+    Provider<AiTokenBudgetService>((ref) {
+      final config = ref.watch(aiConfigRepositoryProvider).load();
+      return AiTokenBudgetService(config: config.effectiveBudget);
+    });
+
+/// 资产识别专用 AI 客户端：与聊天历史/任务工具完全解耦，
+/// 仅复用 API Key / BaseURL / Model / Dio / 超时与异常处理。
+final Provider<AssetAiClient> assetAiClientProvider = Provider<AssetAiClient>(
+  (ref) => OpenAiAssetClient(
     configRepository: ref.watch(aiConfigRepositoryProvider),
     client: ref.watch(openAiClientProvider),
+    budgetService: ref.watch(aiTokenBudgetServiceProvider),
   ),
 );
 
+/// 本地结果合并器：所有批次结果在本地合并，禁止再次发 AI 汇总。
+final Provider<AssetResultMerger> assetResultMergerProvider =
+    Provider<AssetResultMerger>((ref) => const AssetResultMerger());
+
+/// 动态分批处理器：按预算分批，支持上下文超限自动拆分、限流退避、取消。
+final Provider<AssetAiBatchProcessor> assetAiBatchProcessorProvider =
+    Provider<AssetAiBatchProcessor>(
+      (ref) => AssetAiBatchProcessor(
+        client: ref.watch(assetAiClientProvider),
+        budgetService: ref.watch(aiTokenBudgetServiceProvider),
+        diagnostics: ref.watch(assetAiDiagnosticsProvider),
+      ),
+    );
+
+/// 资产 AI 解析协调器：串联优化 → 本地解析 → 分批 → 合并。
 final Provider<AssetAiParser> assetAiParserProvider = Provider<AssetAiParser>(
   (ref) => AssetAiParser(
-    aiClient: ref.watch(aiTextClientProvider),
+    aiClient: ref.watch(assetAiClientProvider),
     evidenceValidator: ref.watch(assetEvidenceValidatorProvider),
     fieldExtractor: ref.watch(assetFieldExtractorProvider),
-    timezoneService: ref.watch(timezoneServiceProvider),
+    optimizer: ref.watch(ocrDataOptimizerProvider),
+    localParser: ref.watch(assetLocalParserProvider),
+    budgetService: ref.watch(aiTokenBudgetServiceProvider),
+    batchProcessor: ref.watch(assetAiBatchProcessorProvider),
+    merger: ref.watch(assetResultMergerProvider),
+    diagnostics: ref.watch(assetAiDiagnosticsProvider),
   ),
 );
 

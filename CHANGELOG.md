@@ -1,5 +1,251 @@
 # 变更记录
 
+## [3.1.5] - 2026-12-02
+
+修复「在全部任务详情里删除后，列表里仍然显示该任务」的问题。
+
+### 根因
+
+删除采用软删除：只给 `tasks` 写 `deleted_at` / `is_active = 0`，并把未处理记录改成 `cancelled`。
+但执行记录查询的公共 JOIN 没有过滤 `tasks.deleted_at`：
+
+```sql
+INNER JOIN tasks t ON t.id = i.task_id   -- 旧：不排除软删除任务
+```
+
+于是「全部任务」分页、搜索、统计仍然把已删除任务的执行记录查出来（状态显示为「已取消」），
+用户看到的就是「删掉了但数据还在」。
+
+### 修复
+
+- `TaskInstanceDao` 拆成两个基础查询：
+  - `_baseSelect`：`JOIN tasks ... AND t.deleted_at IS NULL`，用于全部任务分页、
+    搜索、按时间区间查询、通知候选、待处理列表；
+  - `_baseSelectWithDeleted`：仅用于按 `task_id` 回溯历史（`findByTask` /
+    `findLatestByTask` / `findByTaskAndScheduled` / `findByTaskIds`）。
+- 统计类 SQL（`stats` / `countOpen` / `countOpenByDay` / `countByStatus` /
+  `countByNotificationStatus` / `nextOpenReminderAt` / `countOpenFuture`）
+  统一加上「任务未删除」的 JOIN 条件，删除后不再计入概览与健康检查。
+- 软删除的数据仍物理保留在库中（`task_instances` 行未删除），只是业务查询不再返回，
+  避免误删历史；`findById` 对已删除任务返回 `null`，防止残留操作。
+- 列表刷新沿用 V3.1.4 的「待补刷新」机制，删除返回列表时立即重新查询。
+
+### 测试
+
+- `task_service_test` 新增「删除后全部任务列表、搜索与统计都不再包含该记录」：
+  校验分页、搜索、`totalOpen` 统计、其他任务不受影响，以及执行记录仍在库中。
+  用例总数 204 → **205**。
+
+
+## [3.1.4] - 2026-12-02
+
+修复「在待处理页编辑任务后数据不更新」的问题。
+
+### 根因
+
+`TaskService.updateTask` 在提醒时间 / 周期变化时，只清理 `scheduled_at` 在**未来**的
+未完成执行记录，然后重新滚动生成。逾期记录（时间已过但仍未处理）不在清理范围内，
+所以：
+
+- 逾期任务的提醒时间被改成新时间后，旧执行记录仍保留原来的时间与状态；
+- 待处理列表读取的是执行记录，因此看起来「编辑保存成功，但列表没变化」；
+- 该记录也不会重新注册通知，等于改期无效。
+
+### 修复
+
+- 提醒时间 / 周期变化时，未完成记录统一按新计划重排：
+  - 保留一条未完成记录作为载体（优先用户延迟过的、其次最新的一条），
+    把「计划时间 + 提醒时间」改成新的提醒时间，状态回到 `pending`，
+    保留其操作日志（延迟、更新记录不丢）；
+  - 其余未完成记录属于旧计划的残留，删除并取消对应通知；
+  - 已完成 / 已取消的历史记录保持不动。
+- 载体记录复用原通知 ID：先取消旧闹钟再按新时间注册，避免残留一条旧时间的提醒。
+- 处理 `(task_id, scheduled_at)` 唯一索引冲突：新时间与既有记录毫秒级重合时先清理重复行。
+- 周期任务在重排后继续用 `rollForward` 从新时间补齐窗口内记录，不会重复也不会断档。
+- 待处理 / 全部任务列表：刷新期间收到变更事件时改为「标记待补刷新」，
+  当前刷新结束后自动再查一次，避免「刚保存就返回」时刷新被 `_busy` 静默丢弃。
+
+### 测试
+
+- `task_service_test` 新增 4 个用例：逾期记录改期立即生效、逾期 + 未来记录重排不重复、
+  延迟过的记录改期后回到待处理并保留日志、只改标题不影响提醒时间。
+  用例总数 200 → **204**。
+
+
+## [3.1.3] - 2026-12-02
+
+修复「提醒健康检查页点击申请闹钟授权无响应」的问题。
+
+### 根因
+
+1. AndroidManifest 同时声明了 `SCHEDULE_EXACT_ALARM` 与 `USE_EXACT_ALARM`。
+   `USE_EXACT_ALARM` 会被系统自动授予，`canScheduleExactAlarms()` 恒为 true，
+   `flutter_local_notifications` 检测到"已授权"后直接回调成功、**不再打开系统授权页**，
+   表现就是点击无跳转。
+2. 权限申请使用 `android?.requestExactAlarmsPermission()` 空安全调用：
+   插件实例为空时被静默跳过，没有任何提示。
+3. 申请方法没有 try/catch，插件抛 `PlatformException`（如请求进行中）时成为未捕获异常，
+   页面既不报错也不跳转。
+4. 健康页按钮不区分「已授权 / 无需授权 / 检查失败」，始终显示可点击状态；
+   返回前台也不会重新查询权限。
+
+### 修复
+
+- 移除 `USE_EXACT_ALARM`，统一走 `SCHEDULE_EXACT_ALARM` 用户主动授权流程
+  （同时符合 Google Play 政策）。
+- `NotificationService.requestExactAlarmPermission()` 重写为返回结构化结果
+  （alreadyGranted / granted / openedSettings / notGranted / unsupported / failed）：
+  - 插件为空或抛异常时，降级调用原生 MethodChannel 打开授权页；
+  - 原生依次尝试「应用授权页 → 系统闹钟列表 → 应用详情页」，逐个捕获
+    `ActivityNotFoundException` / `SecurityException`；
+  - 返回应用后重新查询 `canScheduleExactAlarms()`，不以插件返回值判断；
+  - 每一步写日志（SDK、targetSdk、包名、插件可用性、授权前后状态）。
+- `SystemSettingsService` 新增 `androidInfo()` 与 `openExactAlarmSettings()`；
+  `MainActivity` 新增对应原生实现与 `ZodiacSystemSettings` 日志。
+- 健康检查页改为有状态并监听生命周期：
+  - 按 Android 版本与真实授权状态显示「无需授权 / 已授权 / 申请闹钟授权 / 检查失败」；
+  - 申请中禁用按钮并显示 loading，防止重复打开系统页面；
+  - 返回前台自动刷新权限与健康数据；权限由无变有时立即对账。
+- 首页横幅与设置页「去设置」统一使用新的结果对象并给出明确提示，不再无反馈。
+- `NotificationReconcileService` 支持权限变化后的升降级：`deferred → scheduled`
+  （获得权限后按精确模式重注册）、`scheduled → deferred`（权限被撤销后降级重排）。
+
+### 测试
+
+- 新增对账用例：精确闹钟恢复后升级、权限撤销后降级；总数 198 → **200**。
+- `flutter analyze` 0 issue；`dart format .` 无改动。
+- 尝试执行 `flutter build apk --debug`，结果见 README「编译与测试结果」。
+
+
+## [3.1.2] - 2026-12-02
+
+兼容「推理模型只返回思考内容」的情况，修复测试连接被误判为失败的问题。
+
+### 原因
+
+- 部分推理模型（或兼容服务）把输出放在 `reasoning_content`，`content` 为空；
+- 测试连接只给 16 个 token，推理模型会把预算全部用于思考，正文必然为空；
+- 上一版把「只有推理内容」当作错误抛出，导致连接测试显示失败。
+
+### 修复
+
+- `LlmResponse` 新增 `reasoningContent` 与 `isReasoningOnly`：
+  非流式与流式响应都会累积推理内容，不再因为正文为空而报错。
+- 测试连接：能拿到 200 响应即判定配置可用。仅有推理内容时提示
+  「连接成功（该模型返回了推理内容、正文为空，属于推理模型的正常表现；
+  结构化功能建议使用普通对话模型）」；页面不再重复拼接「连接成功」。
+- 资产识别兼容：
+  - 正文为空且推理内容里包含完整 `assets` JSON 时，直接采用并提示「请逐条核对」；
+  - 否则自动重试一次，明确要求「直接输出最终 JSON，不要输出思考过程」；
+  - 仍无正文时给出可操作提示，并保留推理原文供「查看 AI 原始返回」。
+- 流式对话同样保留 `reasoning_content`，为后续展示思考过程预留数据。
+
+### 测试
+
+- `openai_client_test`：推理内容解析、`isReasoningOnly`、测试连接成功文案；
+- `asset_ai_parser_test`：推理内容含 JSON 的恢复、仅推理时重试一次成功、
+  重试仍无正文的提示与原文保留。用例总数 194 → **198**。
+
+
+## [3.1.1] - 2026-12-02
+
+修复「AI 返回内容不是 JSON」导致资产识别中断的问题，增强结构化输出兼容性。
+
+### 原因
+
+- 兼容服务未必遵守「只输出 JSON」的提示词；原实现没有请求 `response_format`，
+  模型容易返回解释文字或 Markdown 表格。
+- 结构化输出沿用 1024 的最小 token 预算，条数较多时 JSON 被截断。
+- 部分推理模型把正文放在 `reasoning_content`，`content` 为空，原错误提示不可操作。
+- 失败时只提示「不是合法 JSON」，用户无法看到模型实际返回了什么。
+
+### 修复
+
+- `OpenAiTextClient` 请求 `response_format = json_object`；服务返回 400/422 时
+  自动去掉该参数重试一次（仅对「参数不被支持」降级，鉴权/限流/404/5xx 直接报错）。
+- 结构化输出的最小 token 预算由 1024 提升到 2048；`finish_reason=length` 时
+  直接提示「减少单次识别数量或调大最大输出 Token」，不再解析半截 JSON。
+- JSON 解析前做一次格式修复调用（仅首次失败时触发），仍失败才报错；
+  同时容忍代码块、前后说明文字、行尾多余逗号。
+- `OpenAiClient` 支持 `content` 为片段数组的返回；只返回 `reasoning_content`
+  时给出「请换用支持 JSON 输出的对话模型」的可操作提示。
+- AI 行数据精简为「行文本 + 文字块横坐标」，单次最多 400 行，降低上下文与截断风险。
+- 新增 `AssetAiFormatException`：识别页可「查看 AI 原始返回」并复制，
+  便于判断是模型不听话还是服务不兼容。
+- `AppException` 增加 `statusCode`，用于精确判断是否值得降级重试。
+
+### 测试
+
+- `asset_ai_parser_test` 新增：JSON 模式请求、非 JSON 自动修复、修复失败携带原文、
+  截断提示、行尾逗号兼容；`openai_client_test` 新增：`response_format` 注入、
+  片段数组解析、仅推理内容提示。用例总数 186 → **194**。
+
+
+## [3.1.0] - 2026-12-02
+
+提醒可靠性专项优化，不改变任务业务模型与页面结构。
+
+### 数据库（v3 → v4）
+
+- `task_instances` 新增 `notification_status` / `notification_scheduled_at` /
+  `notification_error` / `notification_retry_count` / `notification_last_checked_at`，
+  并新增 `idx_instances_notification_status`。
+- 通知状态由 `none/scheduled/cancelled/failed` 升级为
+  `pending/scheduled/deferred/failed/cancelled/expired`；旧值自动回填，
+  已注册记录用 `reminder_at` 补齐 `notification_scheduled_at`。
+- 迁移测试同步覆盖 v1 → v4 与 v2 → v4。
+
+### 通知调度
+
+- `ReminderScheduler.scheduleFor` 返回精确/降级/跳过/失败四种结果，并把提醒时间、
+  失败原因、重试次数、检查时间写回 SQLite；逾期记录标记 `expired` 而不是静默跳过。
+- 新增 `NotificationReconcileService`：对比插件待调度列表与 SQLite 未处理记录，
+  补注册缺失通知、清理已完成/已删除的残留、去重、检测时间漂移并重排、
+  标记逾期、限制滚动窗口。
+- 滚动窗口由 40 条提升到 60 条；超出窗口的记录保持 `pending` 等待递补。
+- 逾期不再逐条补弹，改为最多一条汇总通知（固定 ID），重复对账不会重复发送。
+- 通知对账只更新通知元数据，不修改 `updated_at`，避免干扰 AI 操作的并发修改检测。
+- 调度失败不再静默：记录失败原因与重试次数，操作日志前 3 次失败留痕，
+  下次对账自动重试成功后会清零。
+
+### 同步与交互
+
+- `TaskService.recoverOnStartup` 改为「补齐周期记录 + 通知对账」，返回对账结果。
+- `NotificationCoordinator` 监听 `TaskChangeNotifier`，任务变更后去抖 2 秒自动对账；
+  启动、回前台、手动刷新同样触发对账。
+- 通知按钮连点 1.5 秒内只处理一次；完成操作仍由 `completeInstance` 保证幂等。
+- 冷启动仍通过 `getNotificationAppLaunchDetails` 处理，业务写库只在前台进行。
+
+### 平台配置与系统能力
+
+- 新增 `SystemSettingsService` 与 Android 原生 MethodChannel：打开通知设置、
+  读取/申请忽略电池优化、读取后台限制；iOS 能力缺失时返回 `null`（界面显示未知）。
+- Android 清单新增 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`，补充
+  `ActionBroadcastReceiver` 声明（界面型动作的兜底）。
+- 确认 `ScheduledNotificationReceiver`、`ScheduledNotificationBootReceiver`
+  （含 `MY_PACKAGE_REPLACED`）已覆盖到时投递、重启与应用更新后的恢复。
+
+### 页面
+
+- 新增「提醒健康检查」页（`/settings/notifications`）：权限、精确闹钟、电池优化、
+  后台限制、时区、待提醒/已注册/等待/降级/失败数量、最近同步、下一次提醒，
+  支持申请权限、打开通知设置、发送测试通知、立即修复、查看调度异常记录。
+- 首页横幅在「已授权但精确闹钟被撤销」时也会提示，并增加「检查」入口。
+- 设置页通知区域新增健康检查入口。
+
+### 测试
+
+- 新增 `test/notification_reconcile_test.dart`（10 个用例）；
+  更新既有测试适配新状态字段；总数由 176 增至 **186**。
+- `flutter analyze` 0 issue；`dart format .` 无改动。
+
+### 已知限制
+
+- Android / iOS 真机与构建未在当前环境验证，测试清单见 `NOTIFICATION.md` 第 10 节。
+- Android 强制停止后无法送达；厂商后台策略无统一检测 API，健康页显示「未知」。
+- iOS 待调度上限 64 条，业务层保留最近 60 条，超出部分需回前台递补。
+
+
 ## [3.0.0] - 2026-12-02
 
 在 V2.0 基础上增量开发，新增「IT 资产 + 本地 OCR 智能录入」，不改变既有任务架构与数据。

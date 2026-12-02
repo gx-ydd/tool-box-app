@@ -285,7 +285,11 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
             apiKey: _apiKeyController.text.trim(),
           );
       if (!mounted) return;
-      showAppSnack(context, '${AppStrings.testSuccess}：$reply');
+      // 部分结果自带完整说明（如推理模型正文为空），避免出现「连接成功：连接成功」。
+      final message = reply.startsWith('连接成功')
+          ? reply
+          : '${AppStrings.testSuccess}：$reply';
+      showAppSnack(context, message);
     } on AppException catch (error) {
       if (!mounted) return;
       showAppSnack(context, error.message, isError: true);

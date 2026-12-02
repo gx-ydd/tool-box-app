@@ -11,6 +11,7 @@ import '../../../../core/constants/app_strings.dart';
 import '../../../../core/services/image_source_service.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../../../../core/widgets/app_states.dart';
+import '../../domain/services/asset_ai_parser.dart';
 import '../../domain/services/asset_recognition_service.dart';
 import '../providers/asset_providers.dart';
 import '../providers/asset_scan_controller.dart';
@@ -345,6 +346,19 @@ class _ReviewTextPanel extends ConsumerWidget {
               color: theme.colorScheme.error,
             ),
           ),
+          if (state.aiRawResponse != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () =>
+                    _showRawResponse(context, state.aiRawResponse!),
+                icon: const Icon(Icons.code_rounded, size: 16),
+                label: const Text('查看 AI 原始返回'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ),
         ],
         if (aiReady.value == false) ...<Widget>[
           const SizedBox(height: AppSpacing.md),
@@ -396,6 +410,38 @@ class _ReviewTextPanel extends ConsumerWidget {
     }
   }
 
+  Future<void> _showRawResponse(BuildContext context, String raw) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('AI 原始返回'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              raw.isEmpty ? '（空内容）' : raw,
+              style: Theme.of(dialogContext).textTheme.bodySmall,
+            ),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: raw));
+              Navigator.of(dialogContext).pop();
+              showAppSnack(context, AppStrings.copied);
+            },
+            child: const Text(AppStrings.copyMessage),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text(AppStrings.close),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _copy(BuildContext context, String text) {
     // 复制使用系统剪贴板，避免额外依赖。
     Clipboard.setData(ClipboardData(text: text));
@@ -419,6 +465,7 @@ class _CompletedPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final needReview = state.drafts.where((item) => item.needsReview).length;
+    final stats = state.statistics;
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.lg),
       children: <Widget>[
@@ -444,6 +491,10 @@ class _CompletedPanel extends StatelessWidget {
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
+        if (stats != null) ...<Widget>[
+          const SizedBox(height: AppSpacing.md),
+          _StatisticsCard(stats: stats),
+        ],
         if (state.warnings.isNotEmpty) ...<Widget>[
           const SizedBox(height: AppSpacing.lg),
           for (final warning in state.warnings)
@@ -465,6 +516,70 @@ class _CompletedPanel extends StatelessWidget {
           child: const Text(AppStrings.assetReScan),
         ),
       ],
+    );
+  }
+}
+
+/// V2 分析统计指标卡片：展示 OCR 字符数/压缩比/Token/本地解析/AI/批次进度。
+class _StatisticsCard extends StatelessWidget {
+  const _StatisticsCard({required this.stats});
+
+  final AnalysisStatistics stats;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final compressionPercent = ((1 - stats.compressionRatio) * 100)
+        .round()
+        .clamp(0, 99);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text('数据优化与分析统计', style: theme.textTheme.titleSmall),
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.xs,
+              children: <Widget>[
+                _StatChip(
+                  icon: Icons.text_fields_outlined,
+                  label: '原始 ${stats.rawOcrChars} 字',
+                ),
+                _StatChip(
+                  icon: Icons.compress_rounded,
+                  label: '优化 ${stats.optimizedChars} 字',
+                ),
+                _StatChip(
+                  icon: Icons.trending_down_rounded,
+                  label: '压缩 $compressionPercent%',
+                ),
+                _StatChip(
+                  icon: Icons.token_outlined,
+                  label: '~${stats.estimatedTokens} Token',
+                ),
+                _StatChip(
+                  icon: Icons.memory_rounded,
+                  label: '本地 ${stats.localParsedCount} 条',
+                ),
+                _StatChip(
+                  icon: Icons.smart_toy_outlined,
+                  label: 'AI ${stats.aiAnalyzedCount} 条',
+                ),
+                if (stats.batchCount > 0)
+                  _StatChip(
+                    icon: Icons.layers_outlined,
+                    label:
+                        '${stats.completedBatches}/${stats.batchCount} 批成功'
+                        '${stats.failedBatches > 0 ? ' · 失败 ${stats.failedBatches}' : ''}',
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

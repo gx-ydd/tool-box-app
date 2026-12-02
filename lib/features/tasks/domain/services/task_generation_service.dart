@@ -212,7 +212,7 @@ class TaskGenerationService {
         ? source.copyWith(
             status: TaskStatus.completed,
             completedAt: () => current,
-            notificationState: NotificationState.cancelled,
+            notificationStatus: NotificationStatus.cancelled,
             updatedAt: current,
           )
         : null;

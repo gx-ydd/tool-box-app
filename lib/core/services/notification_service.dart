@@ -1,12 +1,15 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../constants/app_constants.dart';
 import '../exceptions/app_exception.dart';
 import '../utils/date_time_utils.dart';
 import '../utils/logger_utils.dart';
 import '../utils/platform_utils.dart';
+import 'system_settings_service.dart';
 import 'timezone_service.dart';
 
 /// 用户点击通知（或通知按钮）后产生的操作。
@@ -42,6 +45,7 @@ class NotificationPermissionStatus {
     required this.granted,
     required this.exactAlarmAllowed,
     required this.platformSupported,
+    this.checkFailed = false,
   });
 
   final bool granted;
@@ -52,12 +56,62 @@ class NotificationPermissionStatus {
   /// 当前平台是否支持本地通知（Web/桌面端为 `false`）。
   final bool platformSupported;
 
+  /// 权限查询本身失败（插件不可用/系统接口异常）。
+  ///
+  /// 为 `true` 时界面应显示「检查失败」并提供重试，而不是断言"未授权"。
+  final bool checkFailed;
+
   static const NotificationPermissionStatus unsupported =
       NotificationPermissionStatus(
         granted: false,
         exactAlarmAllowed: false,
         platformSupported: false,
       );
+}
+
+/// 精确闹钟权限申请结果。
+enum ExactAlarmRequestOutcome {
+  /// 之前就已授权，未打开系统页面。
+  alreadyGranted,
+
+  /// 本次授权成功。
+  granted,
+
+  /// 已尝试打开系统授权页（用户可能尚未开启就返回）。
+  openedSettings,
+
+  /// 当前系统（Android 12 以下）无需该权限。
+  unsupported,
+
+  /// 用户返回应用后权限仍未开启。
+  notGranted,
+
+  /// 插件与原生入口都不可用。
+  failed,
+}
+
+class ExactAlarmRequestResult {
+  const ExactAlarmRequestResult({
+    required this.outcome,
+    required this.granted,
+    required this.message,
+    this.errorDetail,
+  });
+
+  final ExactAlarmRequestOutcome outcome;
+
+  /// 操作结束后的真实授权状态（重新查询得到，可信）。
+  final bool granted;
+
+  /// 可直接展示给用户的提示。
+  final String message;
+
+  /// 仅用于日志的异常信息。
+  final String? errorDetail;
+
+  bool get isSuccess =>
+      outcome == ExactAlarmRequestOutcome.granted ||
+      outcome == ExactAlarmRequestOutcome.alreadyGranted;
 }
 
 /// 系统本地通知服务。
@@ -71,11 +125,14 @@ class NotificationService {
   NotificationService({
     required TimezoneService timezoneService,
     FlutterLocalNotificationsPlugin? plugin,
+    SystemSettingsService systemSettings = const SystemSettingsService(),
   }) : _timezoneService = timezoneService,
-       _plugin = plugin ?? FlutterLocalNotificationsPlugin();
+       _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
+       _systemSettings = systemSettings;
 
   final TimezoneService _timezoneService;
   final FlutterLocalNotificationsPlugin _plugin;
+  final SystemSettingsService _systemSettings;
 
   static const String channelId = 'ops_task_reminder';
   static const String channelName = '运维任务提醒';
@@ -94,6 +151,9 @@ class NotificationService {
 
   /// 通知点击事件流，供全局导航监听。
   Stream<NotificationTap> get taps => _tapController.stream;
+
+  /// 是否已完成插件初始化（健康检查页展示用）。
+  bool get isInitialized => _initialized;
 
   /// 冷启动时由通知拉起的待处理事件，读取一次后清空。
   NotificationTap? consumeLaunchTap() {
@@ -207,8 +267,17 @@ class NotificationService {
             .resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin
             >();
-        final enabled = await android?.areNotificationsEnabled() ?? false;
-        final exact = await android?.canScheduleExactNotifications() ?? false;
+        if (android == null) {
+          LoggerUtils.e('查询通知权限失败：Android 插件实例为空');
+          return const NotificationPermissionStatus(
+            granted: false,
+            exactAlarmAllowed: false,
+            platformSupported: true,
+            checkFailed: true,
+          );
+        }
+        final enabled = await android.areNotificationsEnabled() ?? false;
+        final exact = await android.canScheduleExactNotifications() ?? false;
         return NotificationPermissionStatus(
           granted: enabled,
           exactAlarmAllowed: exact,
@@ -227,44 +296,174 @@ class NotificationService {
         exactAlarmAllowed: true,
         platformSupported: true,
       );
-    } on Object catch (error) {
-      LoggerUtils.w('查询通知权限失败：$error');
+    } on Object catch (error, stackTrace) {
+      LoggerUtils.e('查询通知权限失败', error: error, stackTrace: stackTrace);
       return const NotificationPermissionStatus(
         granted: false,
         exactAlarmAllowed: false,
         platformSupported: true,
+        checkFailed: true,
       );
     }
   }
 
-  /// 申请 Android 精确闹钟权限（跳转系统设置页）。
-  Future<void> requestExactAlarmPermission() async {
-    if (!PlatformUtils.isAndroid) return;
+  /// 申请 Android 精确闹钟权限。
+  ///
+  /// 流程：
+  /// 1. Android 12 以下直接返回「无需授权」；
+  /// 2. 已授权直接返回，不重复跳转；
+  /// 3. 调用插件接口，它会打开系统特殊访问授权页并等待返回；
+  /// 4. 插件实例为空或抛异常时，改用原生通道直接打开授权页（多入口降级）；
+  /// 5. 无论哪条路径，最后都**重新查询真实权限状态**，不用方法返回值推断。
+  ///
+  /// 该方法保证一定返回可展示的结果，不允许静默失败。
+  Future<ExactAlarmRequestResult> requestExactAlarmPermission() async {
+    if (!PlatformUtils.isAndroid) {
+      return const ExactAlarmRequestResult(
+        outcome: ExactAlarmRequestOutcome.unsupported,
+        granted: false,
+        message: '当前平台不需要精确闹钟权限',
+      );
+    }
+
+    final appInfo = await _systemSettings.androidInfo();
+    LoggerUtils.d(
+      '申请精确闹钟权限：${appInfo?.label ?? 'Android 信息不可用'}，'
+      '点击时状态=${await canScheduleExactNotifications()}',
+    );
+
+    if (appInfo != null && !appInfo.needsExactAlarmPermission) {
+      return ExactAlarmRequestResult(
+        outcome: ExactAlarmRequestOutcome.unsupported,
+        granted: true,
+        message: '当前系统（Android 12 以下）无需额外授权',
+      );
+    }
+
+    if (await canScheduleExactNotifications()) {
+      return const ExactAlarmRequestResult(
+        outcome: ExactAlarmRequestOutcome.alreadyGranted,
+        granted: true,
+        message: '精确闹钟权限已开启',
+      );
+    }
+
     final android = _plugin
         .resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin
         >();
-    await android?.requestExactAlarmsPermission();
+
+    if (android == null) {
+      LoggerUtils.e('精确闹钟申请失败：Android 插件实例为空，尝试原生通道降级');
+      return _openExactAlarmSettingsFallback(reason: 'Android 插件实例为空');
+    }
+
+    try {
+      LoggerUtils.i('调用插件 requestExactAlarmsPermission()');
+      await android.requestExactAlarmsPermission();
+    } on PlatformException catch (error, stackTrace) {
+      LoggerUtils.e(
+        '插件申请精确闹钟权限异常：${error.code} ${error.message}',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return _openExactAlarmSettingsFallback(
+        reason: '插件异常：${error.code}',
+        detail: error.message,
+      );
+    } on MissingPluginException catch (error, stackTrace) {
+      LoggerUtils.e('插件未实现精确闹钟申请', error: error, stackTrace: stackTrace);
+      return _openExactAlarmSettingsFallback(reason: '插件未实现精确闹钟申请');
+    } on Object catch (error, stackTrace) {
+      LoggerUtils.e('申请精确闹钟权限未知异常', error: error, stackTrace: stackTrace);
+      return _openExactAlarmSettingsFallback(
+        reason: '未知异常',
+        detail: error.toString(),
+      );
+    }
+
+    // 关键：不以插件返回值判断，返回应用后重新查询系统真实状态。
+    final granted = await canScheduleExactNotifications();
+    LoggerUtils.i('精确闹钟授权返回，当前状态=$granted');
+
+    if (granted) {
+      return const ExactAlarmRequestResult(
+        outcome: ExactAlarmRequestOutcome.granted,
+        granted: true,
+        message: '精确闹钟权限已开启，正在校准提醒',
+      );
+    }
+    return const ExactAlarmRequestResult(
+      outcome: ExactAlarmRequestOutcome.notGranted,
+      granted: false,
+      message: '尚未开启精确闹钟权限，提醒可能延后；可再次点击申请，或到系统设置手动开启',
+    );
+  }
+
+  /// 插件不可用时的原生兜底：直接打开系统授权页。
+  Future<ExactAlarmRequestResult> _openExactAlarmSettingsFallback({
+    required String reason,
+    String? detail,
+  }) async {
+    final outcome = await _systemSettings.openExactAlarmSettings();
+    switch (outcome) {
+      case ExactAlarmSettingsOutcome.opened:
+        return ExactAlarmRequestResult(
+          outcome: ExactAlarmRequestOutcome.openedSettings,
+          granted: false,
+          message: '已打开系统授权页面，开启后返回应用会自动刷新；若已开启仍提示未授权，请到系统设置手动检查',
+          errorDetail: '$reason${detail == null ? '' : '：$detail'}',
+        );
+      case ExactAlarmSettingsOutcome.alreadyGranted:
+        return const ExactAlarmRequestResult(
+          outcome: ExactAlarmRequestOutcome.alreadyGranted,
+          granted: true,
+          message: '精确闹钟权限已开启',
+        );
+      case ExactAlarmSettingsOutcome.unsupported:
+        return const ExactAlarmRequestResult(
+          outcome: ExactAlarmRequestOutcome.unsupported,
+          granted: true,
+          message: '当前系统无需额外授权',
+        );
+      case ExactAlarmSettingsOutcome.appDetails:
+        return ExactAlarmRequestResult(
+          outcome: ExactAlarmRequestOutcome.openedSettings,
+          granted: false,
+          message:
+              '已打开应用详情页，请进入「闹钟和提醒」手动允许；'
+              '不同厂商路径可能为「权限管理 → 特殊权限」',
+          errorDetail: reason,
+        );
+      case ExactAlarmSettingsOutcome.unavailable:
+        return ExactAlarmRequestResult(
+          outcome: ExactAlarmRequestOutcome.failed,
+          granted: false,
+          message: '无法打开系统授权页面，请手动进入「设置 → 应用 → 运维任务 → 权限」开启闹钟和提醒',
+          errorDetail: '$reason${detail == null ? '' : '：$detail'}',
+        );
+    }
   }
 
   /// 注册一条提醒通知。
   ///
   /// [when] 为 UTC 时间；调度失败时抛出 [AppException]。
-  Future<void> schedule({
+  /// 返回 `true` 表示使用了精确闹钟，`false` 表示系统降级为非精确投递。
+  Future<bool> schedule({
     required int id,
     required DateTime when,
     required String title,
     required String body,
     required String instanceId,
   }) async {
-    if (!PlatformUtils.isMobile) return;
+    if (!PlatformUtils.isMobile) return true;
 
     final tzTime = tz.TZDateTime.from(when.toUtc(), _timezoneService.location);
     if (!tzTime.isAfter(tz.TZDateTime.now(_timezoneService.location))) {
       throw const AppException(AppErrorType.validation, '提醒时间已过，无法注册通知');
     }
 
-    final exactAllowed = await _canScheduleExact();
+    final exactAllowed = await canScheduleExactNotifications();
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
         channelId,
@@ -320,6 +519,7 @@ class NotificationService {
         '已注册通知 #$id -> ${DateTimeUtils.formatDateTime(when)}'
         '（精确: $exactAllowed）',
       );
+      return exactAllowed;
     } catch (error, stackTrace) {
       LoggerUtils.e('注册通知失败 #$id', error: error, stackTrace: stackTrace);
       throw AppException(
@@ -375,7 +575,8 @@ class NotificationService {
     }
   }
 
-  Future<bool> _canScheduleExact() async {
+  /// 当前是否允许精确闹钟（Android 12+ 需要用户授权；iOS 恒为可用）。
+  Future<bool> canScheduleExactNotifications() async {
     if (!PlatformUtils.isAndroid) return true;
     try {
       final android = _plugin
@@ -385,6 +586,78 @@ class NotificationService {
       return await android?.canScheduleExactNotifications() ?? false;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// 发送一条立即展示的测试通知。
+  ///
+  /// 用于健康检查页验证通知渠道、权限与系统展示链路是否可用。
+  Future<void> showTestNotification() async {
+    if (!PlatformUtils.isMobile) {
+      throw const AppException(AppErrorType.validation, '当前平台不支持本地通知');
+    }
+    try {
+      await _plugin.show(
+        id: AppConstants.testNotificationId,
+        title: '测试提醒',
+        body: '如果你看到这条通知，说明本地通知渠道与权限正常。',
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            channelId,
+            channelName,
+            channelDescription: channelDescription,
+            importance: Importance.max,
+            priority: Priority.high,
+            category: AndroidNotificationCategory.reminder,
+            styleInformation: const BigTextStyleInformation(
+              '如果你看到这条通知，说明本地通知渠道与权限正常。',
+            ),
+          ),
+          iOS: const DarwinNotificationDetails(
+            presentAlert: true,
+            presentBanner: true,
+            presentSound: true,
+            presentList: true,
+          ),
+        ),
+      );
+    } catch (error, stackTrace) {
+      LoggerUtils.e('发送测试通知失败', error: error, stackTrace: stackTrace);
+      throw const AppException(AppErrorType.unknown, '测试通知发送失败，请检查通知权限');
+    }
+  }
+
+  /// 逾期汇总补提醒。
+  ///
+  /// 启动时若发现多条提醒已错过，只发一条汇总通知，
+  /// 避免一次弹出大量历史提醒；固定 ID 保证同一时间只有一条。
+  Future<void> showOverdueSummary({required int count}) async {
+    if (!PlatformUtils.isMobile || count <= 0) return;
+    try {
+      await _plugin.show(
+        id: AppConstants.overdueSummaryNotificationId,
+        title: '有 $count 个运维任务已逾期',
+        body: '打开应用查看并处理。为避免打扰，逾期提醒仅汇总发送一次。',
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            channelId,
+            channelName,
+            channelDescription: channelDescription,
+            importance: Importance.high,
+            priority: Priority.high,
+            category: AndroidNotificationCategory.reminder,
+          ),
+          iOS: DarwinNotificationDetails(
+            presentAlert: true,
+            presentBanner: true,
+            presentSound: true,
+            presentList: true,
+          ),
+        ),
+      );
+      LoggerUtils.i('已发送逾期汇总提醒：$count 条');
+    } catch (error) {
+      LoggerUtils.w('发送逾期汇总提醒失败：$error');
     }
   }
 

@@ -12,6 +12,7 @@ import '../../features/assets/presentation/pages/asset_scan_page.dart';
 import '../../features/home/presentation/pages/pending_tasks_page.dart';
 import '../../features/settings/presentation/pages/category_edit_page.dart';
 import '../../features/settings/presentation/pages/category_manage_page.dart';
+import '../../features/settings/presentation/pages/notification_health_page.dart';
 import '../../features/settings/presentation/pages/settings_page.dart';
 import '../../features/tasks/presentation/pages/all_tasks_page.dart';
 import '../../features/tasks/presentation/pages/task_detail_page.dart';
@@ -121,6 +122,11 @@ class AppRouter {
           path: RoutePath.aiSettings,
           parentNavigatorKey: rootNavigatorKey,
           builder: (context, state) => const AiSettingsPage(),
+        ),
+        GoRoute(
+          path: RoutePath.notificationHealth,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const NotificationHealthPage(),
         ),
         GoRoute(
           path: RoutePath.categories,

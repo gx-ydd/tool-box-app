@@ -170,7 +170,7 @@ void main() {
     await db.close();
   }
 
-  test('v2 升级到 v3 只新增资产表，历史任务保持不变', () async {
+  test('v2 升级到最新版本：新增资产表与通知状态，历史任务保持不变', () async {
     await createV2Database();
 
     final app = await AppDatabase.open(
@@ -179,7 +179,7 @@ void main() {
     );
     final db = app.db;
 
-    expect(await db.getVersion(), 3);
+    expect(await db.getVersion(), AppDatabase.schemaVersion);
 
     for (final table in <String>[
       'assets',
@@ -203,6 +203,9 @@ void main() {
     expect(instances, hasLength(1));
     expect(instances.single['status'], 'snoozed');
     expect(instances.single['snooze_count'], 1);
+    // v4：通知状态列已补齐，历史 'none' 回填为 pending。
+    expect(instances.single['notification_status'], 'pending');
+    expect(instances.single['notification_retry_count'], 0);
 
     // 新表可用：写入资产并验证外部 ID 唯一约束。
     final now = DateTime.utc(2026, 12, 2).millisecondsSinceEpoch;
@@ -236,7 +239,7 @@ void main() {
       path: dbPath,
     );
     expect((await reopened.db.query('assets')).length, 1);
-    expect(await reopened.db.getVersion(), 3);
+    expect(await reopened.db.getVersion(), AppDatabase.schemaVersion);
     await reopened.close();
   });
 }

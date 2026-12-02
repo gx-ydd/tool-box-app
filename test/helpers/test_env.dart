@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:zodiac/core/utils/logger_utils.dart';
 import 'package:zodiac/core/database/app_database.dart';
@@ -20,6 +21,8 @@ import 'package:zodiac/features/ai_assistant/data/dao/ai_task_operation_dao.dart
 import 'package:zodiac/features/ai_assistant/domain/services/ai_operation_executor.dart';
 import 'package:zodiac/features/ai_assistant/domain/services/ai_operation_validator.dart';
 import 'package:zodiac/features/ai_assistant/domain/services/ai_task_operation_service.dart';
+import 'package:zodiac/core/services/storage_service.dart';
+import 'package:zodiac/features/tasks/domain/services/notification_reconcile_service.dart';
 import 'package:zodiac/features/tasks/domain/services/task_change_notifier.dart';
 
 /// 测试用通知服务：只记录调度结果，不访问平台通道。
@@ -27,11 +30,17 @@ class FakeNotificationService extends NotificationService {
   FakeNotificationService({required super.timezoneService});
 
   final Map<int, DateTime> scheduled = <int, DateTime>{};
+
+  /// 通知 ID -> 执行记录 ID（插件 pending payload）。
+  final Map<int, String> scheduledPayloads = <int, String>{};
   final List<int> cancelled = <int>[];
+  final List<String> overdueSummaries = <String>[];
+  int testNotifications = 0;
   bool failNextSchedule = false;
+  bool exactAllowed = true;
 
   @override
-  Future<void> schedule({
+  Future<bool> schedule({
     required int id,
     required DateTime when,
     required String title,
@@ -43,23 +52,44 @@ class FakeNotificationService extends NotificationService {
       throw const AppException(AppErrorType.unknown, '模拟调度失败');
     }
     scheduled[id] = when;
+    scheduledPayloads[id] = instanceId;
+    return exactAllowed;
   }
 
   @override
   Future<void> cancel(int id) async {
     scheduled.remove(id);
+    scheduledPayloads.remove(id);
     cancelled.add(id);
   }
 
   @override
   Future<List<ScheduledNotificationInfo>> pendingNotifications() async {
     return scheduled.entries
-        .map((entry) => ScheduledNotificationInfo(id: entry.key))
+        .map(
+          (entry) => ScheduledNotificationInfo(
+            id: entry.key,
+            payload: scheduledPayloads[entry.key],
+          ),
+        )
         .toList(growable: false);
   }
 
   @override
   Future<int> pendingCount() async => scheduled.length;
+
+  @override
+  Future<bool> canScheduleExactNotifications() async => exactAllowed;
+
+  @override
+  Future<void> showTestNotification() async {
+    testNotifications++;
+  }
+
+  @override
+  Future<void> showOverdueSummary({required int count}) async {
+    overdueSummaries.add('$count');
+  }
 }
 
 /// 单元测试环境：内存数据库 + 真实业务服务 + 假通知服务。
@@ -83,6 +113,8 @@ class TestEnv {
     required this.aiOperationExecutor,
     required this.aiOperationService,
     required this.changeNotifier,
+    required this.storageService,
+    required this.reconcileService,
   });
 
   final AppDatabase database;
@@ -103,6 +135,8 @@ class TestEnv {
   final AiOperationExecutor aiOperationExecutor;
   final AiTaskOperationService aiOperationService;
   final TaskChangeNotifier changeNotifier;
+  final StorageService storageService;
+  final NotificationReconcileService reconcileService;
 
   Future<void> dispose() async {
     changeNotifier.dispose();
@@ -114,6 +148,8 @@ class TestEnv {
 Future<TestEnv> createTestEnv() async {
   LoggerUtils.configure(enableVerbose: false);
   sqfliteFfiInit();
+  // 通知对账会把"最近同步时间"写入 shared_preferences，测试中使用内存实现。
+  SharedPreferences.setMockInitialValues(<String, Object>{});
 
   final database = await AppDatabase.open(
     factory: databaseFactoryFfi,
@@ -138,6 +174,14 @@ Future<TestEnv> createTestEnv() async {
     notificationService: notifications,
   );
 
+  final storageService = await StorageService.create();
+  final reconcileService = NotificationReconcileService(
+    instanceDao: instanceDao,
+    scheduler: reminderScheduler,
+    notificationService: notifications,
+    storageService: storageService,
+  );
+
   final service = TaskService(
     database: database,
     taskDao: taskDao,
@@ -145,6 +189,7 @@ Future<TestEnv> createTestEnv() async {
     logDao: logDao,
     recurrenceService: const RecurrenceService(),
     reminderScheduler: reminderScheduler,
+    reconcileService: reconcileService,
     timezoneService: timezoneService,
     categoryService: categoryService,
   );
@@ -210,5 +255,7 @@ Future<TestEnv> createTestEnv() async {
     aiOperationExecutor: aiOperationExecutor,
     aiOperationService: aiOperationService,
     changeNotifier: changeNotifier,
+    storageService: storageService,
+    reconcileService: reconcileService,
   );
 }

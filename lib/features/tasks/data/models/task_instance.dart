@@ -25,22 +25,40 @@ enum TaskStatus {
   bool get isOpen => this == TaskStatus.pending || this == TaskStatus.snoozed;
 }
 
-/// 通知调度状态，用于失败重试与排查。
-enum NotificationState {
-  none('none'),
+/// 通知调度状态。
+///
+/// 语义约定：
+/// - [pending]：尚未注册（含超出滚动窗口、排队等待），不代表系统会提醒；
+/// - [scheduled]：已用精确闹钟注册成功，**不代表用户一定收到**；
+/// - [deferred]：已注册，但系统只能按非精确模式投递（精确闹钟权限缺失）；
+/// - [failed]：注册失败，下次对账会重试；
+/// - [cancelled]：任务结束或时间变更后主动取消；
+/// - [expired]：提醒时间已过且未送达，由对账服务标记。
+enum NotificationStatus {
+  pending('pending'),
   scheduled('scheduled'),
+  deferred('deferred'),
+  failed('failed'),
   cancelled('cancelled'),
-  failed('failed');
+  expired('expired');
 
-  const NotificationState(this.wire);
+  const NotificationStatus(this.wire);
 
   final String wire;
 
-  static NotificationState fromWire(String? value) {
-    return NotificationState.values.firstWhere(
-      (state) => state.wire == value,
-      orElse: () => NotificationState.none,
-    );
+  /// 是否代表"插件里应存在一条待调度通知"。
+  bool get isRegistered => this == scheduled || this == deferred;
+
+  static NotificationStatus fromWire(String? value) {
+    // 兼容 v3 及更早的 notification_state 取值。
+    return switch (value) {
+      'scheduled' => NotificationStatus.scheduled,
+      'failed' => NotificationStatus.failed,
+      'cancelled' => NotificationStatus.cancelled,
+      'deferred' => NotificationStatus.deferred,
+      'expired' => NotificationStatus.expired,
+      _ => NotificationStatus.pending,
+    };
   }
 }
 
@@ -63,7 +81,11 @@ class TaskInstance {
     this.categoryId = TaskCategory.otherId,
     this.categoryNameSnapshot,
     this.notificationId,
-    this.notificationState = NotificationState.none,
+    this.notificationStatus = NotificationStatus.pending,
+    this.notificationScheduledAt,
+    this.notificationError,
+    this.notificationRetryCount = 0,
+    this.notificationLastCheckedAt,
     this.expiresAt,
     this.completedAt,
     this.repeatType = RepeatType.none,
@@ -91,7 +113,20 @@ class TaskInstance {
 
   final TaskStatus status;
   final int? notificationId;
-  final NotificationState notificationState;
+  final NotificationStatus notificationStatus;
+
+  /// 注册通知时对应的提醒时间（UTC），用于检测"提醒时间已变化"。
+  final DateTime? notificationScheduledAt;
+
+  /// 最近一次调度失败原因（用户可读，不含堆栈）。
+  final String? notificationError;
+
+  /// 连续调度失败次数，用于排查与限制重试噪音。
+  final int notificationRetryCount;
+
+  /// 最近一次对账检查时间（UTC）。
+  final DateTime? notificationLastCheckedAt;
+
   final int snoozeCount;
   final DateTime? completedAt;
   final DateTime createdAt;
@@ -126,7 +161,11 @@ class TaskInstance {
     DateTime? Function()? expiresAt,
     TaskStatus? status,
     int? Function()? notificationId,
-    NotificationState? notificationState,
+    NotificationStatus? notificationStatus,
+    DateTime? Function()? notificationScheduledAt,
+    String? Function()? notificationError,
+    int? notificationRetryCount,
+    DateTime? Function()? notificationLastCheckedAt,
     int? snoozeCount,
     DateTime? Function()? completedAt,
     DateTime? updatedAt,
@@ -150,7 +189,18 @@ class TaskInstance {
       notificationId: notificationId != null
           ? notificationId()
           : this.notificationId,
-      notificationState: notificationState ?? this.notificationState,
+      notificationStatus: notificationStatus ?? this.notificationStatus,
+      notificationScheduledAt: notificationScheduledAt != null
+          ? notificationScheduledAt()
+          : this.notificationScheduledAt,
+      notificationError: notificationError != null
+          ? notificationError()
+          : this.notificationError,
+      notificationRetryCount:
+          notificationRetryCount ?? this.notificationRetryCount,
+      notificationLastCheckedAt: notificationLastCheckedAt != null
+          ? notificationLastCheckedAt()
+          : this.notificationLastCheckedAt,
       snoozeCount: snoozeCount ?? this.snoozeCount,
       completedAt: completedAt != null ? completedAt() : this.completedAt,
       createdAt: createdAt,
@@ -174,7 +224,15 @@ class TaskInstance {
           : DateTimeUtils.toUtcMs(expiresAt!),
       'status': status.wire,
       'notification_id': notificationId,
-      'notification_state': notificationState.wire,
+      'notification_status': notificationStatus.wire,
+      'notification_scheduled_at': notificationScheduledAt == null
+          ? null
+          : DateTimeUtils.toUtcMs(notificationScheduledAt!),
+      'notification_error': notificationError,
+      'notification_retry_count': notificationRetryCount,
+      'notification_last_checked_at': notificationLastCheckedAt == null
+          ? null
+          : DateTimeUtils.toUtcMs(notificationLastCheckedAt!),
       'snooze_count': snoozeCount,
       'completed_at': completedAt == null
           ? null
@@ -202,8 +260,15 @@ class TaskInstance {
           : DateTimeUtils.fromUtcMs(expiresAtMs),
       status: TaskStatus.fromWire(map['status'] as String?),
       notificationId: map['notification_id'] as int?,
-      notificationState: NotificationState.fromWire(
-        map['notification_state'] as String?,
+      notificationStatus: NotificationStatus.fromWire(
+        (map['notification_status'] as String?) ??
+            map['notification_state'] as String?,
+      ),
+      notificationScheduledAt: _parseDate(map['notification_scheduled_at']),
+      notificationError: map['notification_error'] as String?,
+      notificationRetryCount: (map['notification_retry_count'] as int?) ?? 0,
+      notificationLastCheckedAt: _parseDate(
+        map['notification_last_checked_at'],
       ),
       snoozeCount: (map['snooze_count'] as int?) ?? 0,
       completedAt: completedAtMs == null
@@ -213,5 +278,10 @@ class TaskInstance {
       updatedAt: DateTimeUtils.fromUtcMs(map['updated_at'] as int),
       repeatType: RepeatType.fromWire(map['repeat_type'] as String?),
     );
+  }
+
+  static DateTime? _parseDate(Object? value) {
+    if (value is int) return DateTimeUtils.fromUtcMs(value);
+    return null;
   }
 }

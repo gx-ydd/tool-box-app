@@ -256,12 +256,14 @@ chore: 工程维护
 | --- | --- | --- |
 | 状态管理 | `flutter_riverpod` 3.x，统一 `Notifier` + 不可变状态类 | 不使用 `StateProvider`/`ChangeNotifierProvider` |
 | 路由 | `go_router` 18.x，`StatefulShellRoute.indexedStack` 三 Tab | 路径常量在 `app/router/route_path.dart` |
-| 数据库 | `sqflite`，`AppDatabase` 统一建表/迁移/外键 | 当前 schema v3，表结构见 `DATABASE.md` |
+| 数据库 | `sqflite`，`AppDatabase` 统一建表/迁移/外键 | 当前 schema v4，表结构见 `DATABASE.md` |
 | 数据模型 | 手写 `toMap` / `fromMap` | 不使用 freezed / json_serializable |
 | 网络 | `dio`，仅用于 AI 接口 | 无旧版 `HttpClient` 单例 |
 | 配置存储 | `shared_preferences`（`StorageService`） | 非敏感配置 |
 | 安全存储 | `flutter_secure_storage`（`SecureStorageService`） | 仅保存 AI API Key |
-| 通知 | `flutter_local_notifications` + `timezone` | 见 `NOTIFICATION.md` |
+| 通知 | `flutter_local_notifications` + `timezone` | 滚动调度 + `NotificationReconcileService` 对账，见 `NOTIFICATION.md` |
+| 通知状态 | `task_instances.notification_status` 六态 | pending/scheduled/deferred/failed/cancelled/expired |
+| 系统设置 | `SystemSettingsService`（MethodChannel） | 打开通知设置、电池优化/后台限制检测，检测不到返回 null |
 | 任务分类 | `TaskCategoryService` + `task_categories` 表 | 19 个内置分类，默认提醒策略可配置 |
 | 待处理分组 | `TaskGroupingService` | 按提醒时间所在自然日分组、可折叠 |
 | 生成下次待办 | `TaskGenerationService` | 完成 + 生成在同一事务；任务链字段见 `DATABASE.md` |
@@ -284,12 +286,21 @@ chore: 工程维护
 （禁止仅凭名称或 IP 自动合并）；无真实到期时间不得生成续费提醒任务；
 「生成续费提醒」通过 `TaskService` 创建，禁止直接写 `tasks` / `task_instances`。
 
+**删除语义**：任务删除是软删除（`tasks.deleted_at`），执行记录保留；列表与统计查询必须过滤
+`t.deleted_at IS NULL`，否则会出现「删除了但列表还在」。
+
+**V3.1 通知红线**：提醒必须走 `flutter_local_notifications` 的系统调度，
+禁止用 Dart Timer/轮询替代；SQLite 是通知状态的唯一事实来源，
+新增写操作必须经过 `ReminderScheduler` 并保持 `notification_status` 与系统一致；
+对账不得修改 `updated_at`；不要把「已注册」表述为「已送达」；
+无法检测的厂商限制必须显示「未知」。
+
 **依赖红线补充**：`google_mlkit_text_recognition` 固定 0.17.x、`image_cropper` 固定 12.x，
 升级前必须确认 Flutter SDK 版本满足其 `environment` 约束。
 
 **目录约定**：`lib/app`（应用装配）、`lib/core`（基础设施，禁止依赖业务模块）、`lib/features/<模块>/{data,domain,presentation}`。
 
-**质量门禁**：提交前必须 `dart format .`、`flutter analyze`（0 error/warning）、`flutter test` 全部通过（当前 176 个用例）。
+**质量门禁**：提交前必须 `dart format .`、`flutter analyze`（0 error/warning）、`flutter test` 全部通过（当前 205 个用例）。
 
 **已知环境限制**：当前开发环境无法完成 `flutter build apk` / `flutter build ios`（Flutter SDK 缓存写入受限、maven 网络超时、Xcode 不完整），构建验证需在完整环境中执行。
 

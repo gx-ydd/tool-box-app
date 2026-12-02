@@ -3,13 +3,13 @@ class AppConstants {
   const AppConstants._();
 
   static const String appName = '运维任务';
-  static const String appVersion = '3.0.0';
+  static const String appVersion = '3.1.5';
 
   /// 本地数据库文件名。
   static const String databaseName = 'zodiac_ops.db';
 
   /// 数据库版本号。新增迁移脚本时必须同步递增。
-  static const int databaseVersion = 3;
+  static const int databaseVersion = 4;
 
   /// 列表分页大小。
   static const int pageSize = 20;
@@ -20,8 +20,17 @@ class AppConstants {
   /// 单次滚动最多创建的执行记录数，防止异常规则造成死循环。
   static const int maxInstancesPerRoll = 8;
 
-  /// 同时注册的系统通知上限。iOS 待调度通知上限为 64，这里预留余量。
-  static const int maxScheduledNotifications = 40;
+  /// 同时注册的系统通知上限。
+  ///
+  /// iOS 单应用待调度通知上限为 64，这里保留 4 条余量用于测试通知与逾期补提醒；
+  /// Android 无硬性上限，同样沿用该窗口，避免一次注册过多闹钟。
+  static const int maxScheduledNotifications = 60;
+
+  /// 逾期汇总补提醒的固定通知 ID，避免重复弹出多条。
+  static const int overdueSummaryNotificationId = 900001;
+
+  /// 测试通知的固定通知 ID。
+  static const int testNotificationId = 900002;
 
   /// AI 单轮对话中工具调用的最大轮数，避免模型无限循环。
   static const int maxToolRounds = 4;

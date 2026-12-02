@@ -34,6 +34,9 @@ class RoutePath {
   /// AI 服务配置。
   static const String aiSettings = '/settings/ai';
 
+  /// 提醒健康检查。
+  static const String notificationHealth = '/settings/notifications';
+
   /// 任务分类管理。
   static const String categories = '/settings/categories';
 

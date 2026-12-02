@@ -5,6 +5,7 @@ import 'package:zodiac/features/tasks/data/models/repeat_type.dart';
 import 'package:zodiac/features/tasks/data/models/snooze_option.dart';
 import 'package:zodiac/features/tasks/data/models/task_action_log.dart';
 import 'package:zodiac/features/tasks/data/models/task_instance.dart';
+import 'package:zodiac/features/tasks/data/models/task_query.dart';
 import 'helpers/test_env.dart';
 
 void main() {
@@ -36,7 +37,7 @@ void main() {
       final instances = await env!.instanceDao.findByTask(definition.id);
       expect(instances.length, 1);
       expect(instances.first.status, TaskStatus.pending);
-      expect(instances.first.notificationState, NotificationState.scheduled);
+      expect(instances.first.notificationStatus, NotificationStatus.scheduled);
       expect(env!.notifications.scheduled.length, 1);
 
       final logs = await env!.logDao.findByInstance(instances.first.id);
@@ -262,6 +263,50 @@ void main() {
       expect(env!.notifications.scheduled, isEmpty);
     });
 
+    test('删除后全部任务列表、搜索与统计都不再包含该记录', () async {
+      final now = DateTime.now();
+      final removed = await env!.service.createTask(
+        title: '要删除的任务',
+        reminderAt: now.add(const Duration(days: 1)),
+        repeatType: RepeatType.none,
+      );
+      final kept = await env!.service.createTask(
+        title: '保留的任务',
+        reminderAt: now.add(const Duration(days: 2)),
+        repeatType: RepeatType.none,
+      );
+
+      await env!.service.deleteTask(removed.id);
+
+      // 全部任务列表：已删除任务不再出现，其他任务不受影响。
+      final page = await env!.repository.page(const TaskQuery());
+      expect(page.map((item) => item.taskId), isNot(contains(removed.id)));
+      expect(page.map((item) => item.taskId), contains(kept.id));
+      expect(await env!.repository.count(const TaskQuery()), page.length);
+
+      // 搜索同样过滤。
+      final searched = await env!.repository.search('要删除');
+      expect(searched, isEmpty);
+      expect(await env!.repository.search('保留'), isNotEmpty);
+
+      // 统计不再计入。
+      final stats = await env!.repository.stats();
+      expect(stats.totalOpen, 1);
+
+      // 软删除只影响展示与业务入口：执行记录仍在库中，不物理删除。
+      final rows = await env!.database.db.query(
+        'task_instances',
+        where: 'task_id = ?',
+        whereArgs: <Object?>[removed.id],
+      );
+      expect(rows, isNotEmpty);
+      // 业务查询统一把「已删除任务」视为不存在，避免残留操作。
+      expect(
+        await env!.instanceDao.findById(rows.first['id'] as String),
+        isNull,
+      );
+    });
+
     test('停止重复后不再生成后续记录，仅保留最近一条待处理', () async {
       final reminder = DateTime.now().add(const Duration(days: 1));
       final definition = await env!.service.createTask(
@@ -291,6 +336,170 @@ void main() {
     });
   });
 
+  group('编辑任务', () {
+    /// 把任务的执行记录改成"已逾期"（计划时间与提醒时间都在过去）。
+    ///
+    /// 表上有 (task_id, scheduled_at) 唯一索引，必须逐条改，否则会冲突。
+    Future<void> makeOverdue(String taskId, DateTime at) async {
+      final instances = await env!.instanceDao.findByTask(taskId);
+      for (final instance in instances) {
+        await env!.database.db.update(
+          'task_instances',
+          <String, Object?>{
+            'scheduled_at': DateTimeUtils.toUtcMs(at.toUtc()),
+            'reminder_at': DateTimeUtils.toUtcMs(at.toUtc()),
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[instance.id],
+        );
+        at = at.add(const Duration(milliseconds: 1));
+      }
+    }
+
+    test('逾期记录修改提醒时间后立即生效（不再停留在旧时间）', () async {
+      final now = DateTime.now();
+      final definition = await env!.service.createTask(
+        title: '证书续费',
+        reminderAt: now.add(const Duration(hours: 1)),
+        repeatType: RepeatType.none,
+      );
+      await makeOverdue(definition.id, now.subtract(const Duration(hours: 5)));
+
+      final target = DateTime(
+        now.year,
+        now.month,
+        now.day,
+        9,
+      ).add(const Duration(days: 2));
+
+      await env!.service.updateTask(
+        taskId: definition.id,
+        title: '证书续费（已改期）',
+        reminderAt: target,
+        repeatType: RepeatType.none,
+      );
+
+      final open = await env!.repository.openInstances(limit: 10);
+      expect(open, hasLength(1));
+      expect(open.first.titleSnapshot, '证书续费（已改期）');
+      expect(open.first.scheduledAt, target.toUtc());
+      expect(open.first.reminderAt, target.toUtc());
+      expect(open.first.status, TaskStatus.pending);
+      expect(open.first.notificationStatus, NotificationStatus.scheduled);
+      // 旧时间的闹钟已取消，新时间已注册。
+      expect(
+        env!.notifications.scheduled[open.first.notificationId],
+        target.toUtc(),
+      );
+    });
+
+    test('逾期 + 未来记录同时存在时，按新时间重排且不重复', () async {
+      final now = DateTime.now();
+      final anchor = now.add(const Duration(hours: 1));
+      final definition = await env!.service.createTask(
+        title: '每周巡检',
+        reminderAt: anchor,
+        repeatType: RepeatType.weekly,
+        repeatRule: RepeatRule.weekly(anchor.weekday),
+      );
+      await makeOverdue(definition.id, now.subtract(const Duration(hours: 3)));
+      // 生成第二天（未来）的记录。
+      await env!.service.rollForward(taskId: definition.id);
+      expect(
+        (await env!.repository.openInstances(limit: 20)).length,
+        greaterThanOrEqualTo(2),
+      );
+
+      final target = DateTime(
+        now.year,
+        now.month,
+        now.day,
+        8,
+      ).add(const Duration(days: 2));
+
+      await env!.service.updateTask(
+        taskId: definition.id,
+        title: '每周巡检',
+        reminderAt: target,
+        repeatType: RepeatType.weekly,
+        repeatRule: RepeatRule.weekly(target.weekday),
+      );
+
+      final open = await env!.repository.openInstances(limit: 30);
+      final times = open.map((item) => item.scheduledAt).toList();
+      expect(times.toSet().length, times.length, reason: '不应出现重复时间');
+      expect(times.first, target.toUtc());
+      expect(times.every((time) => !time.isBefore(target.toUtc())), isTrue);
+      // 周期任务会从新时间继续补齐后续记录。
+      expect(open.length, greaterThan(1));
+    });
+
+    test('延迟过的记录修改时间后回到待处理，并保留延迟日志', () async {
+      final now = DateTime.now();
+      final definition = await env!.service.createTask(
+        title: '备份数据库',
+        reminderAt: now.add(const Duration(hours: 1)),
+        repeatType: RepeatType.none,
+      );
+      final instance = (await env!.instanceDao.findByTask(definition.id)).first;
+      await env!.service.snoozeInstance(instance.id, SnoozeOption.tenMinutes);
+
+      final target = DateTime(
+        now.year,
+        now.month,
+        now.day,
+        10,
+      ).add(const Duration(days: 1));
+
+      await env!.service.updateTask(
+        taskId: definition.id,
+        title: '备份数据库',
+        reminderAt: target,
+        repeatType: RepeatType.none,
+      );
+
+      final open = await env!.repository.openInstances(limit: 10);
+      expect(open, hasLength(1));
+      expect(open.first.id, instance.id, reason: '保留原记录以保留日志');
+      expect(open.first.scheduledAt, target.toUtc());
+      expect(open.first.status, TaskStatus.pending);
+      expect(open.first.snoozeCount, 1);
+
+      final logs = await env!.logDao.findByInstance(instance.id);
+      expect(
+        logs.any((log) => log.actionType == TaskActionType.snoozed),
+        isTrue,
+      );
+    });
+
+    test('只改标题时提醒时间保持不变', () async {
+      final now = DateTime.now();
+      final reminder = now.add(const Duration(hours: 3));
+      final definition = await env!.service.createTask(
+        title: '旧标题',
+        reminderAt: reminder,
+        repeatType: RepeatType.none,
+      );
+
+      await env!.service.updateTask(
+        taskId: definition.id,
+        title: '新标题',
+        description: '补充说明',
+        reminderAt: definition.initialReminderAt,
+        repeatType: RepeatType.none,
+      );
+
+      final open = await env!.repository.openInstances(limit: 10);
+      expect(open, hasLength(1));
+      expect(open.first.titleSnapshot, '新标题');
+      expect(open.first.descriptionSnapshot, '补充说明');
+      expect(
+        DateTimeUtils.toUtcMs(open.first.scheduledAt),
+        DateTimeUtils.toUtcMs(definition.initialReminderAt),
+      );
+    });
+  });
+
   group('通知调度失败处理', () {
     test('调度失败时记录失败状态与日志，不阻断任务创建', () async {
       env!.notifications.failNextSchedule = true;
@@ -303,7 +512,7 @@ void main() {
       );
 
       final instance = (await env!.instanceDao.findByTask(definition.id)).first;
-      expect(instance.notificationState, NotificationState.failed);
+      expect(instance.notificationStatus, NotificationStatus.failed);
 
       final logs = await env!.logDao.findByInstance(instance.id);
       expect(

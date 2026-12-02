@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -18,12 +19,16 @@ class _StaticAdapter implements HttpClientAdapter {
   final int statusCode;
   final String contentType;
 
+  /// 最近一次请求体，用于断言 `response_format` 等参数。
+  Object? lastRequestBody;
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    lastRequestBody = options.data;
     return ResponseBody.fromString(
       body,
       statusCode,
@@ -161,6 +166,109 @@ data: [DONE]
       expect(response.toolCalls.single.id, 'call_9');
       expect(response.toolCalls.single.name, 'get_overdue_tasks');
       expect(response.toolCalls.single.arguments, '{}');
+    });
+  });
+
+  group('结构化输出兼容', () {
+    test('json 模式在请求体中加入 response_format', () async {
+      const body =
+          '{"choices":[{"message":{"content":"{}"},"finish_reason":"stop"}]}';
+      final adapter = _StaticAdapter(body, contentType: 'application/json');
+      final dio = Dio()..httpClientAdapter = adapter;
+      final client = OpenAiClient(dio: dio);
+
+      await client.complete(
+        config: const AiConfig(baseUrl: 'https://example.com/v1'),
+        apiKey: 'sk-test',
+        messages: const <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': '返回 json'},
+        ],
+        stream: false,
+        responseFormat: const <String, dynamic>{'type': 'json_object'},
+      );
+
+      final requestBody = adapter.lastRequestBody;
+      expect(requestBody, isA<Map<String, dynamic>>());
+      expect(
+        (requestBody as Map<String, dynamic>)['response_format'],
+        <String, dynamic>{'type': 'json_object'},
+      );
+    });
+
+    test('content 为片段数组时拼接文本', () async {
+      final body = jsonEncode(<String, dynamic>{
+        'choices': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'message': <String, dynamic>{
+              'content': <Map<String, String>>[
+                <String, String>{'type': 'text', 'text': '{"assets":'},
+                <String, String>{'type': 'text', 'text': '[]}'},
+              ],
+            },
+            'finish_reason': 'stop',
+          },
+        ],
+      });
+      final dio = Dio()
+        ..httpClientAdapter = _StaticAdapter(
+          body,
+          contentType: 'application/json',
+        );
+      final client = OpenAiClient(dio: dio);
+
+      final response = await client.complete(
+        config: const AiConfig(baseUrl: 'https://example.com/v1'),
+        apiKey: 'sk-test',
+        messages: const <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'hi'},
+        ],
+        stream: false,
+      );
+
+      expect(response.content, '{"assets":[]}');
+    });
+
+    test('只返回 reasoning_content 时视为成功响应并保留推理内容', () async {
+      const body =
+          '{"choices":[{"message":{"content":"","reasoning_content":"先分析图片……"},"finish_reason":"stop"}]}';
+      final dio = Dio()
+        ..httpClientAdapter = _StaticAdapter(
+          body,
+          contentType: 'application/json',
+        );
+      final client = OpenAiClient(dio: dio);
+
+      final response = await client.complete(
+        config: const AiConfig(baseUrl: 'https://example.com/v1'),
+        apiKey: 'sk-test',
+        messages: const <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'hi'},
+        ],
+        stream: false,
+      );
+
+      expect(response.content, isEmpty);
+      expect(response.reasoningContent, contains('先分析'));
+      expect(response.isReasoningOnly, isTrue);
+    });
+
+    test('测试连接遇到推理模型时仍判定为连接成功', () async {
+      const body =
+          '{"choices":[{"message":{"content":"","reasoning_content":"思考中……"},"finish_reason":"length"}]}';
+      final dio = Dio()
+        ..httpClientAdapter = _StaticAdapter(
+          body,
+          contentType: 'application/json',
+        );
+      final client = OpenAiClient(dio: dio);
+
+      final message = await client.testConnection(
+        config: const AiConfig(baseUrl: 'https://example.com/v1'),
+        apiKey: 'sk-test',
+      );
+
+      expect(message, contains('连接成功'));
+      expect(message, contains('推理'));
     });
   });
 

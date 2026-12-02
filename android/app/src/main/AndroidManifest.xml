@@ -10,9 +10,14 @@
     <!-- 定时提醒：开机后恢复已注册的提醒 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
 
-    <!-- 精确提醒：Android 12+ 需用户授权 -->
+    <!-- 精确提醒：Android 12+ 需用户主动授权（特殊应用访问权限）。
+         注意：不声明 USE_EXACT_ALARM。该权限会被系统自动授予，
+         会导致 canScheduleExactAlarms() 恒为 true、系统授权页不再弹出，
+         且 Google Play 仅允许闹钟/日历类应用使用。 -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
-    <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+
+    <!-- 提醒健康检查：申请加入电池优化白名单（跳转系统确认框） -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
 
     <application
         android:label="运维任务"
@@ -57,6 +62,14 @@
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
             </intent-filter>
         </receiver>
+
+        <!-- flutter_local_notifications：非界面型通知动作的兜底回调。
+             本应用的通知按钮均设置为打开界面（showsUserInterface = true），
+             正常情况下走 Activity 回调；声明该 receiver 以满足插件要求，
+             后台回调不写数据库。 -->
+        <receiver
+            android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver" />
 
         <!-- image_cropper：资产截图裁剪界面（uCrop） -->
         <activity

@@ -15,6 +15,7 @@ import '../../data/models/task_category.dart';
 import '../../data/models/task_definition.dart';
 import '../../data/models/task_instance.dart';
 import 'recurrence_service.dart';
+import 'notification_reconcile_service.dart';
 import 'reminder_scheduler.dart';
 import 'task_category_service.dart';
 
@@ -32,6 +33,7 @@ class TaskService {
     required TaskActionLogDao logDao,
     required RecurrenceService recurrenceService,
     required ReminderScheduler reminderScheduler,
+    required NotificationReconcileService reconcileService,
     required TimezoneService timezoneService,
     required TaskCategoryService categoryService,
   }) : _database = database,
@@ -40,6 +42,7 @@ class TaskService {
        _logDao = logDao,
        _recurrenceService = recurrenceService,
        _reminderScheduler = reminderScheduler,
+       _reconcileService = reconcileService,
        _timezoneService = timezoneService,
        _categoryService = categoryService;
 
@@ -49,6 +52,7 @@ class TaskService {
   final TaskActionLogDao _logDao;
   final RecurrenceService _recurrenceService;
   final ReminderScheduler _reminderScheduler;
+  final NotificationReconcileService _reconcileService;
   final TimezoneService _timezoneService;
   final TaskCategoryService _categoryService;
 
@@ -174,25 +178,87 @@ class TaskService {
     );
 
     final instances = await _instanceDao.findByTask(taskId);
-    final futureOpen = instances
-        .where((item) => item.isOpen && item.scheduledAt.isAfter(now))
-        .toList(growable: false);
 
     if (scheduleChanged) {
+      // 提醒时间 / 周期变化：未完成记录统一按新计划重排。
+      //
+      // 之前只清理「计划时间在未来」的记录，逾期记录（时间已过但未处理）会
+      // 被原样留下，导致用户在待处理页改完时间后仍然看到旧时间。
+      // 现在的规则：
+      // - 保留一条未完成记录作为载体（优先用户延迟过的、其次最新的一条），
+      //   把它的计划时间与提醒时间改成新的提醒时间，保留其操作日志；
+      // - 其余未完成记录属于旧计划的残留，删除并取消通知；
+      // - 已完成 / 已取消的历史记录保持不动。
+      final openSorted = instances.where((item) => item.isOpen).toList()
+        ..sort((a, b) {
+          final aSnoozed = a.status == TaskStatus.snoozed ? 1 : 0;
+          final bSnoozed = b.status == TaskStatus.snoozed ? 1 : 0;
+          if (aSnoozed != bSnoozed) return bSnoozed.compareTo(aSnoozed);
+          return b.scheduledAt.compareTo(a.scheduledAt);
+        });
+      final carrier = openSorted.firstOrNull;
+      final staleOpen = openSorted.skip(1).toList(growable: false);
+
+      final rescheduled = carrier?.copyWith(
+        titleSnapshot: normalizedTitle,
+        descriptionSnapshot: () => _normalizeDescription(description),
+        categoryId: category.id,
+        categoryNameSnapshot: () => category.name,
+        scheduledAt: reminderAt.toUtc(),
+        reminderAt: reminderAt.toUtc(),
+        status: TaskStatus.pending,
+        notificationStatus: NotificationStatus.cancelled,
+        expiresAt: () => _normalizeInstanceExpiry(updatedDefinition),
+        updatedAt: now,
+      );
+
       await _database.db.transaction((txn) async {
         await _taskDao.updateIn(txn, updatedDefinition);
-        for (final instance in futureOpen) {
+        for (final instance in staleOpen) {
           await txn.delete(
             'task_instances',
             where: 'id = ?',
             whereArgs: <Object?>[instance.id],
           );
         }
+        if (rescheduled != null) {
+          // 表上有 (task_id, scheduled_at) 唯一索引：
+          // 若新时间恰好与另一条记录重合（毫秒级重复），先清掉重复行，
+          // 避免更新时抛 UNIQUE constraint failed。
+          await txn.delete(
+            'task_instances',
+            where: 'task_id = ? AND scheduled_at = ? AND id <> ?',
+            whereArgs: <Object?>[
+              taskId,
+              DateTimeUtils.toUtcMs(rescheduled.scheduledAt),
+              rescheduled.id,
+            ],
+          );
+          await _instanceDao.updateIn(txn, rescheduled);
+          await _logDao.insert(
+            TaskActionLog(
+              id: IdUtils.next(),
+              taskInstanceId: rescheduled.id,
+              actionType: TaskActionType.updated,
+              oldValue: DateTimeUtils.formatDateTime(carrier!.reminderAt),
+              newValue: DateTimeUtils.formatDateTime(reminderAt),
+              createdAt: now,
+            ),
+            executor: txn,
+          );
+        }
       });
-      for (final instance in futureOpen) {
+
+      for (final instance in staleOpen) {
         await _reminderScheduler.cancelFor(instance);
       }
-      await _syncOpenSnapshots(updatedDefinition, category, now);
+      if (rescheduled != null) {
+        // 通知 ID 会被复用：先取消旧闹钟，再按新时间注册。
+        await _reminderScheduler.cancelFor(carrier!);
+        await _reminderScheduler.scheduleFor(rescheduled, now: now);
+      }
+      // 周期任务从新的提醒时间继续向后补齐窗口内的记录；
+      // 没有未完成记录时保持原有「按规则滚动」的行为。
       await rollForward(taskId: taskId);
       return;
     }
@@ -224,32 +290,6 @@ class TaskService {
             createdAt: now,
           ),
           executor: txn,
-        );
-      }
-    });
-  }
-
-  /// 同步未完成执行记录的标题、描述、分类与到期时间快照。
-  Future<void> _syncOpenSnapshots(
-    TaskDefinition definition,
-    TaskCategory category,
-    DateTime now,
-  ) async {
-    final instances = await _instanceDao.findByTask(definition.id);
-    final open = instances.where((item) => item.isOpen).toList(growable: false);
-    if (open.isEmpty) return;
-    await _database.db.transaction((txn) async {
-      for (final instance in open) {
-        await _instanceDao.updateIn(
-          txn,
-          instance.copyWith(
-            titleSnapshot: definition.title,
-            descriptionSnapshot: () => definition.description,
-            categoryId: category.id,
-            categoryNameSnapshot: () => category.name,
-            expiresAt: () => _normalizeInstanceExpiry(definition),
-            updatedAt: now,
-          ),
         );
       }
     });
@@ -315,7 +355,7 @@ class TaskService {
       reminderAt: newReminder,
       status: TaskStatus.snoozed,
       snoozeCount: instance.snoozeCount + 1,
-      notificationState: NotificationState.cancelled,
+      notificationStatus: NotificationStatus.cancelled,
       updatedAt: current,
     );
 
@@ -356,7 +396,7 @@ class TaskService {
     final updated = instance.copyWith(
       reminderAt: reminderAt.toUtc(),
       status: TaskStatus.snoozed,
-      notificationState: NotificationState.cancelled,
+      notificationStatus: NotificationStatus.cancelled,
       updatedAt: current,
     );
 
@@ -387,7 +427,7 @@ class TaskService {
     final current = now ?? DateTime.now();
     final updated = instance.copyWith(
       status: TaskStatus.cancelled,
-      notificationState: NotificationState.cancelled,
+      notificationStatus: NotificationStatus.cancelled,
       updatedAt: current,
     );
 
@@ -436,7 +476,7 @@ class TaskService {
           txn,
           instance.copyWith(
             status: TaskStatus.cancelled,
-            notificationState: NotificationState.cancelled,
+            notificationStatus: NotificationStatus.cancelled,
             updatedAt: current,
           ),
         );
@@ -495,7 +535,7 @@ class TaskService {
           txn,
           instance.copyWith(
             status: TaskStatus.cancelled,
-            notificationState: NotificationState.cancelled,
+            notificationStatus: NotificationStatus.cancelled,
             updatedAt: current,
           ),
         );
@@ -715,17 +755,18 @@ class TaskService {
     return trimmed;
   }
 
-  /// 启动时的完整修复流程：补齐执行记录 + 校准通知。
-  Future<ReminderSyncResult> recoverOnStartup() async {
+  /// 启动 / 恢复前台 / 手动刷新时的完整修复流程：
+  /// 先补齐周期执行记录，再对账系统通知（缺失补注册、残留清理、逾期标记）。
+  Future<NotificationReconcileResult> recoverOnStartup() async {
     try {
       final created = await rollForward();
       if (created > 0) {
         LoggerUtils.i('启动补齐执行记录 $created 条');
       }
-      return await _reminderScheduler.syncAll();
+      return await _reconcileService.reconcile();
     } on Object catch (error, stackTrace) {
       LoggerUtils.e('启动恢复流程失败', error: error, stackTrace: stackTrace);
-      return const ReminderSyncResult(failed: 1);
+      return NotificationReconcileResult(checkedAt: DateTime.now(), failed: 1);
     }
   }
 }

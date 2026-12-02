@@ -10,6 +10,7 @@ import '../../core/constants/app_strings.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/utils/logger_utils.dart';
 import '../../core/widgets/app_dialogs.dart';
+import '../../features/tasks/domain/services/task_change_notifier.dart';
 import '../../features/tasks/presentation/providers/task_list_providers.dart';
 
 /// 通知与生命周期协调器。
@@ -32,7 +33,13 @@ class _NotificationCoordinatorState
     extends ConsumerState<NotificationCoordinator>
     with WidgetsBindingObserver {
   StreamSubscription<NotificationTap>? _subscription;
+  StreamSubscription<TaskChangeEvent>? _changeSubscription;
+  Timer? _reconcileTimer;
   bool _recovering = false;
+
+  /// 通知按钮可能被连点，短时间内相同操作只处理一次。
+  String? _lastTapKey;
+  DateTime? _lastTapAt;
 
   @override
   void initState() {
@@ -40,6 +47,13 @@ class _NotificationCoordinatorState
     WidgetsBinding.instance.addObserver(this);
     final notificationService = ref.read(notificationServiceProvider);
     _subscription = notificationService.taps.listen(_handleTap);
+
+    // 任何业务写操作（手动、AI、资产联动）完成后都对账一次系统通知，
+    // 去抖 2 秒避免批量操作触发多次全量同步。
+    _changeSubscription = ref
+        .read(taskChangeNotifierProvider)
+        .changes
+        .listen((_) => _scheduleReconcile());
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final launchTap = notificationService.consumeLaunchTap();
@@ -53,8 +67,17 @@ class _NotificationCoordinatorState
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _reconcileTimer?.cancel();
+    _changeSubscription?.cancel();
     _subscription?.cancel();
     super.dispose();
+  }
+
+  void _scheduleReconcile() {
+    _reconcileTimer?.cancel();
+    _reconcileTimer = Timer(const Duration(seconds: 2), () {
+      unawaited(_recover());
+    });
   }
 
   @override
@@ -81,6 +104,18 @@ class _NotificationCoordinatorState
   }
 
   Future<void> _handleTap(NotificationTap tap) async {
+    // 幂等保护：同一记录的同一种操作在 1.5 秒内只执行一次。
+    final key = '${tap.instanceId}:${tap.actionId}';
+    final now = DateTime.now();
+    final lastAt = _lastTapAt;
+    if (key == _lastTapKey &&
+        lastAt != null &&
+        now.difference(lastAt) < const Duration(milliseconds: 1500)) {
+      return;
+    }
+    _lastTapKey = key;
+    _lastTapAt = now;
+
     final router = ref.read(routerProvider);
     try {
       if (tap.isComplete) {

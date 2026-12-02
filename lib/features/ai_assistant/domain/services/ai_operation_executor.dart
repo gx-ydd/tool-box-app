@@ -444,7 +444,7 @@ class AiOperationExecutor {
           txn,
           instance.copyWith(
             status: TaskStatus.cancelled,
-            notificationState: NotificationState.cancelled,
+            notificationStatus: NotificationStatus.cancelled,
             updatedAt: now,
           ),
         );

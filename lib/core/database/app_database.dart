@@ -136,6 +136,11 @@ class AppDatabase {
         status TEXT NOT NULL,
         notification_id INTEGER,
         notification_state TEXT NOT NULL DEFAULT 'none',
+        notification_status TEXT NOT NULL DEFAULT 'pending',
+        notification_scheduled_at INTEGER,
+        notification_error TEXT,
+        notification_retry_count INTEGER NOT NULL DEFAULT 0,
+        notification_last_checked_at INTEGER,
         snooze_count INTEGER NOT NULL DEFAULT 0,
         completed_at INTEGER,
         created_at INTEGER NOT NULL,
@@ -157,6 +162,10 @@ class AppDatabase {
     batch.execute('CREATE INDEX idx_instances_task ON task_instances(task_id)');
     batch.execute(
       'CREATE INDEX idx_instances_completed ON task_instances(completed_at)',
+    );
+    batch.execute(
+      'CREATE INDEX idx_instances_notification_status '
+      'ON task_instances(notification_status)',
     );
     batch.execute(
       'CREATE INDEX idx_instances_category ON task_instances(category_id)',
@@ -351,6 +360,7 @@ class AppDatabase {
       <int, Future<void> Function(Database db)>{
         2: _migrateToV2,
         3: _migrateToV3,
+        4: _migrateToV4,
       };
 
   /// v1 -> v2：新增分类体系、到期时间、任务链与 AI 操作记录。
@@ -515,5 +525,53 @@ class AppDatabase {
 
     await batch.commit(noResult: true);
     LoggerUtils.i('数据库已升级到 v3：IT 资产、识别批次与资产任务关联');
+  }
+
+  /// v3 -> v4：通知调度状态升级为可对账的六态模型。
+  ///
+  /// 只追加列并回填历史状态，不改动任务与执行记录的其他字段。
+  /// 旧的 `notification_state` 列保留（SQLite 删除列代价高且无必要），
+  /// 应用不再写入它，读取时作为兜底。
+  static Future<void> _migrateToV4(Database db) async {
+    final batch = db.batch();
+    batch.execute(
+      'ALTER TABLE task_instances ADD COLUMN notification_status '
+      "TEXT NOT NULL DEFAULT 'pending'",
+    );
+    batch.execute(
+      'ALTER TABLE task_instances ADD COLUMN notification_scheduled_at INTEGER',
+    );
+    batch.execute(
+      'ALTER TABLE task_instances ADD COLUMN notification_error TEXT',
+    );
+    batch.execute(
+      'ALTER TABLE task_instances ADD COLUMN '
+      'notification_retry_count INTEGER NOT NULL DEFAULT 0',
+    );
+    batch.execute(
+      'ALTER TABLE task_instances ADD COLUMN notification_last_checked_at INTEGER',
+    );
+    batch.execute(
+      'CREATE INDEX IF NOT EXISTS idx_instances_notification_status '
+      'ON task_instances(notification_status)',
+    );
+    await batch.commit(noResult: true);
+
+    // 历史状态回填：旧值 -> 新六态。
+    await db.rawUpdate(
+      'UPDATE task_instances SET notification_status = CASE notification_state '
+      "WHEN 'scheduled' THEN 'scheduled' "
+      "WHEN 'failed' THEN 'failed' "
+      "WHEN 'cancelled' THEN 'cancelled' "
+      "ELSE 'pending' END",
+    );
+    // 已注册但缺少计划时间的，用当前提醒时间补齐，便于后续检测漂移。
+    await db.rawUpdate(
+      'UPDATE task_instances SET notification_scheduled_at = reminder_at '
+      "WHERE notification_status IN ('scheduled', 'deferred') "
+      'AND notification_scheduled_at IS NULL',
+    );
+
+    LoggerUtils.i('数据库已升级到 v4：通知六态状态、失败重试与检查时间');
   }
 }
