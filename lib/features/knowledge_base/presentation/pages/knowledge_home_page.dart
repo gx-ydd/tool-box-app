@@ -5,17 +5,21 @@ import 'package:go_router/go_router.dart';
 import '../../../../app/providers/app_providers.dart';
 import '../../../../app/router/route_path.dart';
 import '../../../../app/theme/app_theme.dart';
-import '../../../../core/services/app_settings_service.dart';
+import '../../../../core/constants/app_strings.dart';
+import '../../../../core/exceptions/app_exception.dart';
 import '../../../../core/utils/date_time_utils.dart';
+import '../../../../core/widgets/app_dialogs.dart';
 import '../../../../core/widgets/app_states.dart';
-import '../../data/models/knowledge_category.dart';
+import '../../data/models/knowledge_category_shortcut.dart';
 import '../../data/models/knowledge_document.dart';
 import '../../data/models/knowledge_query.dart';
 import '../providers/knowledge_providers.dart';
+import '../widgets/knowledge_icons.dart';
 
-/// Tab 3：运维知识库首页。
+/// Tab 3：知识库首页。
 ///
-/// 展示快捷入口、多级分类（列表/宫格两种模式）与最近更新的文档。
+/// 只展示用户添加到首页的「常用分类」，全部分类统一通过「更多分类」访问，
+/// 因此首页长度不再随分类数量增长；最近编辑固定展示有限篇数并提供查看全部。
 class KnowledgeHomePage extends ConsumerStatefulWidget {
   const KnowledgeHomePage({super.key});
 
@@ -24,34 +28,14 @@ class KnowledgeHomePage extends ConsumerStatefulWidget {
 }
 
 class _KnowledgeHomePageState extends ConsumerState<KnowledgeHomePage> {
-  bool _gridMode = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _gridMode =
-        ref.read(appSettingsServiceProvider).knowledgeLayoutMode ==
-        KnowledgeLayoutMode.category;
-  }
-
   Future<void> _refresh() async {
-    ref.invalidate(knowledgeTreeProvider);
+    ref.invalidate(knowledgeShortcutsProvider);
     ref.invalidate(knowledgeStatsProvider);
     ref.invalidate(recentKnowledgeProvider);
     await Future.wait(<Future<void>>[
-      ref.read(knowledgeTreeProvider.future).then((_) {}),
-      ref.read(knowledgeStatsProvider.future).then((_) {}),
+      ref.read(knowledgeShortcutsProvider.future).then((_) {}),
+      ref.read(recentKnowledgeProvider.future).then((_) {}),
     ]);
-  }
-
-  Future<void> _toggleLayout() async {
-    final settings = ref.read(appSettingsServiceProvider);
-    final next = _gridMode
-        ? KnowledgeLayoutMode.list
-        : KnowledgeLayoutMode.category;
-    await settings.setKnowledgeLayoutMode(next);
-    if (!mounted) return;
-    setState(() => _gridMode = next == KnowledgeLayoutMode.category);
   }
 
   void _openList({
@@ -72,22 +56,56 @@ class _KnowledgeHomePageState extends ConsumerState<KnowledgeHomePage> {
   Future<void> _search() async {
     final keyword = await showSearch<String?>(
       context: context,
-      delegate: _KnowledgeSearchDelegate(onKeyword: (value) {}),
+      delegate: _KnowledgeSearchDelegate(),
     );
     if (keyword == null || keyword.trim().isEmpty) return;
     _openList(keyword: keyword.trim());
   }
 
+  Future<void> _openMoreCategories() async {
+    await context.push(RoutePath.knowledgeCategoriesBrowse);
+    if (!mounted) return;
+    await _refresh();
+  }
+
+  Future<void> _openCategory(KnowledgeCategoryShortcut shortcut) async {
+    await context.push(RoutePath.knowledgeCategoryOf(shortcut.category.id));
+    if (!mounted) return;
+    await _refresh();
+  }
+
+  Future<void> _removeShortcut(KnowledgeCategoryShortcut shortcut) async {
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '从首页移除',
+      message:
+          '仅移除「${shortcut.category.name}」的首页入口，'
+          '分类、子分类与文档都不会被删除。',
+      confirmText: '移除',
+    );
+    if (!confirmed) return;
+    try {
+      await ref
+          .read(knowledgeShortcutServiceProvider)
+          .remove(shortcut.category.id);
+      if (!mounted) return;
+      showAppSnack(context, AppStrings.knowledgeCategoryRemoved);
+      await _refresh();
+    } on AppException catch (error) {
+      if (mounted) showAppSnack(context, error.message, isError: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final tree = ref.watch(knowledgeTreeProvider);
+    final theme = Theme.of(context);
+    final shortcuts = ref.watch(knowledgeShortcutsProvider);
     final stats = ref.watch(knowledgeStatsProvider);
     final recent = ref.watch(recentKnowledgeProvider);
-    final theme = Theme.of(context);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('运维知识库'),
+        title: const Text(AppStrings.knowledgeTitle),
         actions: <Widget>[
           IconButton(
             tooltip: '搜索',
@@ -95,23 +113,14 @@ class _KnowledgeHomePageState extends ConsumerState<KnowledgeHomePage> {
             icon: const Icon(Icons.search_rounded),
           ),
           IconButton(
-            tooltip: '分类管理',
-            onPressed: () async {
-              await context.push(RoutePath.knowledgeCategories);
-              ref.invalidate(knowledgeTreeProvider);
-            },
-            icon: const Icon(Icons.account_tree_outlined),
-          ),
-          IconButton(
             tooltip: '新增文档',
             onPressed: () async {
               final created = await context.push<bool>(RoutePath.knowledgeNew);
-              if (created == true) {
-                await _refresh();
-              }
+              if (created == true) await _refresh();
             },
             icon: const Icon(Icons.add_rounded),
           ),
+          const SizedBox(width: 4),
         ],
       ),
       body: RefreshIndicator(
@@ -125,75 +134,91 @@ class _KnowledgeHomePageState extends ConsumerState<KnowledgeHomePage> {
           ),
           children: <Widget>[
             stats.when(
-              data: (value) => _StatsCard(stats: value),
-              loading: () => const SizedBox(height: 88, child: LoadingView()),
-              error: (error, _) => ErrorState(
-                message: '统计加载失败：$error',
-                onRetry: () => ref.invalidate(knowledgeStatsProvider),
+              data: (value) => Text(
+                '${value.totalDocuments} 篇文档 · '
+                '${value.totalCategories} 个分类 · '
+                '${value.favoriteDocuments} 篇收藏',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
+              loading: () => const SizedBox(height: 18),
+              error: (error, _) => const SizedBox.shrink(),
             ),
-            const SizedBox(height: AppSpacing.lg),
+            const SizedBox(height: AppSpacing.md),
             _QuickEntries(onTap: _openList),
             const SizedBox(height: AppSpacing.lg),
             Row(
               children: <Widget>[
-                Text('知识分类', style: theme.textTheme.titleSmall),
-                const Spacer(),
-                IconButton(
-                  tooltip: _gridMode ? '切换为分类宫格' : '切换为列表',
-                  onPressed: _toggleLayout,
-                  icon: Icon(
-                    _gridMode
-                        ? Icons.grid_view_rounded
-                        : Icons.view_list_rounded,
-                    size: 20,
-                  ),
+                Text(
+                  AppStrings.commonCategories,
+                  style: theme.textTheme.titleSmall,
                 ),
+                const Spacer(),
                 TextButton(
-                  onPressed: () async {
-                    await context.push(RoutePath.knowledgeCategories);
-                    ref.invalidate(knowledgeTreeProvider);
-                  },
-                  child: const Text('管理'),
+                  onPressed: _openMoreCategories,
+                  child: const Text(AppStrings.moreCategories),
                 ),
               ],
             ),
-            tree.when(
-              data: (nodes) => nodes.isEmpty
-                  ? const EmptyState(
-                      icon: Icons.folder_open_outlined,
-                      title: '还没有知识分类',
-                      message: '点击「管理」创建分类，或直接新增文档',
+            shortcuts.when(
+              data: (items) => items.isEmpty
+                  ? Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(AppSpacing.lg),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerHighest
+                            .withValues(alpha: 0.3),
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.radiusMd,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            AppStrings.knowledgeNoCommonCategory,
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            AppStrings.knowledgeNoCommonCategoryMessage,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          TextButton.icon(
+                            onPressed: _openMoreCategories,
+                            icon: const Icon(Icons.add_rounded, size: 16),
+                            label: const Text(AppStrings.moreCategories),
+                          ),
+                        ],
+                      ),
                     )
-                  : (_gridMode
-                        ? _CategoryGrid(
-                            nodes: nodes,
-                            onTap: (category) =>
-                                _openList(categoryId: category.id),
-                          )
-                        : _CategoryList(
-                            nodes: nodes,
-                            onTap: (category) =>
-                                _openList(categoryId: category.id),
-                          )),
-              loading: () => const Padding(
-                padding: EdgeInsets.symmetric(vertical: AppSpacing.xl),
-                child: LoadingView(),
-              ),
+                  : _CategoryGrid(
+                      items: items,
+                      onTap: _openCategory,
+                      onLongPress: _removeShortcut,
+                    ),
+              loading: () => const SizedBox(height: 120, child: LoadingView()),
               error: (error, _) => ErrorState(
-                message: '分类加载失败：$error',
-                onRetry: () => ref.invalidate(knowledgeTreeProvider),
+                message: '常用分类加载失败，请稍后重试',
+                onRetry: () => ref.invalidate(knowledgeShortcutsProvider),
               ),
             ),
             const SizedBox(height: AppSpacing.lg),
             Row(
               children: <Widget>[
-                Text('最近更新', style: theme.textTheme.titleSmall),
+                Text(
+                  AppStrings.knowledgeRecentEdited,
+                  style: theme.textTheme.titleSmall,
+                ),
                 const Spacer(),
                 TextButton(
                   onPressed: () =>
                       _openList(scope: KnowledgeScope.recentEdited),
-                  child: const Text('查看全部'),
+                  child: const Text(AppStrings.knowledgeViewAll),
                 ),
               ],
             ),
@@ -221,7 +246,10 @@ class _KnowledgeHomePageState extends ConsumerState<KnowledgeHomePage> {
                 padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
                 child: LoadingView(),
               ),
-              error: (error, _) => Text('加载失败：$error'),
+              error: (error, _) => ErrorState(
+                message: '最近编辑加载失败，请稍后重试',
+                onRetry: () => ref.invalidate(recentKnowledgeProvider),
+              ),
             ),
           ],
         ),
@@ -230,53 +258,7 @@ class _KnowledgeHomePageState extends ConsumerState<KnowledgeHomePage> {
   }
 }
 
-class _StatsCard extends StatelessWidget {
-  const _StatsCard({required this.stats});
-
-  final KnowledgeStats stats;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    Widget item(String label, int value, IconData icon) {
-      return Expanded(
-        child: Column(
-          children: <Widget>[
-            Icon(icon, size: 20, color: theme.colorScheme.primary),
-            const SizedBox(height: 4),
-            Text(
-              '$value',
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            Text(
-              label,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
-        child: Row(
-          children: <Widget>[
-            item('全部文档', stats.totalDocuments, Icons.description_outlined),
-            item('收藏', stats.favoriteDocuments, Icons.star_border_rounded),
-            item('未归类', stats.uncategorizedDocuments, Icons.inbox_outlined),
-            item('分类', stats.totalCategories, Icons.folder_outlined),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
+/// 紧凑快捷入口：全部知识 / 我的收藏 / 最近阅读 / 草稿。
 class _QuickEntries extends StatelessWidget {
   const _QuickEntries({required this.onTap});
 
@@ -289,7 +271,8 @@ class _QuickEntries extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const entries = <({String label, IconData icon, KnowledgeScope scope})>[
+    final theme = Theme.of(context);
+    const entries = <({String label, IconData icon, KnowledgeScope? scope})>[
       (
         label: '全部知识',
         icon: Icons.menu_book_outlined,
@@ -306,170 +289,171 @@ class _QuickEntries extends StatelessWidget {
         scope: KnowledgeScope.recentViewed,
       ),
       (
-        label: '最近编辑',
-        icon: Icons.edit_note_rounded,
-        scope: KnowledgeScope.recentEdited,
-      ),
-      (
-        label: '未归类',
-        icon: Icons.inbox_outlined,
-        scope: KnowledgeScope.uncategorized,
+        label: AppStrings.knowledgeDrafts,
+        icon: Icons.drafts_outlined,
+        scope: null,
       ),
     ];
-    return SizedBox(
-      height: 84,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: entries.length,
-        separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
-        itemBuilder: (context, index) {
-          final entry = entries[index];
-          final theme = Theme.of(context);
-          return InkWell(
-            borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-            onTap: () => onTap(scope: entry.scope),
-            child: Container(
-              width: 92,
-              padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest.withValues(
-                  alpha: 0.45,
+    return Row(
+      children: <Widget>[
+        for (var i = 0; i < entries.length; i++) ...<Widget>[
+          if (i > 0) const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+              onTap: () {
+                final scope = entries[i].scope;
+                if (scope == null) {
+                  context.push(RoutePath.knowledgeDrafts);
+                  return;
+                }
+                onTap(scope: scope);
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest.withValues(
+                    alpha: 0.45,
+                  ),
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
                 ),
-                borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                child: Column(
+                  children: <Widget>[
+                    Icon(entries[i].icon, size: 20),
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      entries[i].label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall,
+                    ),
+                  ],
+                ),
               ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// 常用分类宫格：图标、名称、父分类路径（必要时）与文档数量。
+class _CategoryGrid extends StatelessWidget {
+  const _CategoryGrid({
+    required this.items,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  final List<KnowledgeCategoryShortcut> items;
+  final void Function(KnowledgeCategoryShortcut item) onTap;
+  final void Function(KnowledgeCategoryShortcut item) onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        crossAxisSpacing: AppSpacing.sm,
+        mainAxisSpacing: AppSpacing.sm,
+        // 固定高度而不是宽高比：窄屏与系统字体放大时仍能容纳图标 + 两行文字。
+        mainAxisExtent: 76,
+      ),
+      itemCount: items.length,
+      itemBuilder: (context, index) {
+        final item = items[index];
+        return _CategoryCard(
+          item: item,
+          onTap: () => onTap(item),
+          onLongPress: () => onLongPress(item),
+        );
+      },
+    );
+  }
+}
+
+class _CategoryCard extends StatelessWidget {
+  const _CategoryCard({
+    required this.item,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  final KnowledgeCategoryShortcut item;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final category = item.category;
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.sm,
+        ),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest.withValues(
+            alpha: 0.4,
+          ),
+          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(
+              knowledgeCategoryIconOf(category.iconKey),
+              size: 20,
+              color: theme.colorScheme.primary,
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: <Widget>[
-                  Icon(entry.icon, size: 22),
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(
-                    entry.label,
-                    style: theme.textTheme.labelSmall,
-                    textAlign: TextAlign.center,
+                  Flexible(
+                    child: Text(
+                      category.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelLarge,
+                    ),
+                  ),
+                  // 父路径与文档数量合并为一行，避免小屏 / 字体放大时内容溢出色块。
+                  Flexible(
+                    child: Text(
+                      item.hasParent
+                          ? '${item.parentPath.join(' / ')} · '
+                                '${item.totalDocumentCount} ${AppStrings.categoryDocCount}'
+                          : '${item.totalDocumentCount} ${AppStrings.categoryDocCount}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _CategoryList extends StatelessWidget {
-  const _CategoryList({required this.nodes, required this.onTap});
-
-  final List<KnowledgeCategoryNode> nodes;
-  final void Function(KnowledgeCategory category) onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Column(
-        children: <Widget>[
-          for (var i = 0; i < nodes.length; i++) ...<Widget>[
-            if (i > 0) const Divider(height: 1),
-            _CategoryTile(node: nodes[i], onTap: onTap),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _CategoryTile extends StatelessWidget {
-  const _CategoryTile({required this.node, required this.onTap});
-
-  final KnowledgeCategoryNode node;
-  final void Function(KnowledgeCategory category) onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final category = node.category;
-    return ListTile(
-      leading: Icon(_iconOf(category.iconKey)),
-      title: Text(category.name),
-      subtitle: Text(
-        '${node.childCount} 个子分类 · ${node.totalDocumentCount} 篇文档',
-        style: theme.textTheme.bodySmall,
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (!category.isEnabled)
-            Padding(
-              padding: const EdgeInsets.only(right: AppSpacing.sm),
-              child: Text(
+            if (!category.isEnabled)
+              Text(
                 '已停用',
                 style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: theme.colorScheme.error,
                 ),
               ),
-            ),
-          const Icon(Icons.chevron_right_rounded),
-        ],
+          ],
+        ),
       ),
-      onTap: () => onTap(category),
-    );
-  }
-}
-
-class _CategoryGrid extends StatelessWidget {
-  const _CategoryGrid({required this.nodes, required this.onTap});
-
-  final List<KnowledgeCategoryNode> nodes;
-  final void Function(KnowledgeCategory category) onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        crossAxisSpacing: AppSpacing.sm,
-        mainAxisSpacing: AppSpacing.sm,
-        childAspectRatio: 1.05,
-      ),
-      itemCount: nodes.length,
-      itemBuilder: (context, index) {
-        final node = nodes[index];
-        return InkWell(
-          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-          onTap: () => onTap(node.category),
-          child: Container(
-            padding: const EdgeInsets.all(AppSpacing.sm),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest.withValues(
-                alpha: 0.4,
-              ),
-              borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                Icon(_iconOf(node.category.iconKey), size: 22),
-                const SizedBox(height: AppSpacing.xs),
-                Text(
-                  node.category.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelMedium,
-                ),
-                Text(
-                  '${node.totalDocumentCount} 篇',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
     );
   }
 }
@@ -485,7 +469,7 @@ class _RecentDocTile extends StatelessWidget {
     return Card(
       margin: const EdgeInsets.only(bottom: AppSpacing.sm),
       child: ListTile(
-        leading: Icon(_typeIcon(document.documentType)),
+        leading: Icon(knowledgeDocumentTypeIconOf(document.documentType)),
         title: Row(
           children: <Widget>[
             if (document.isPinned)
@@ -514,68 +498,8 @@ class _RecentDocTile extends StatelessWidget {
   }
 }
 
-IconData _iconOf(String? key) {
-  switch (key) {
-    case 'terminal':
-      return Icons.terminal_rounded;
-    case 'deployed_code':
-      return Icons.view_in_ar_outlined;
-    case 'grid_view':
-      return Icons.grid_view_rounded;
-    case 'storage':
-      return Icons.storage_rounded;
-    case 'language':
-      return Icons.language_rounded;
-    case 'cloud':
-      return Icons.cloud_outlined;
-    case 'lan':
-      return Icons.lan_outlined;
-    case 'shield':
-      return Icons.shield_outlined;
-    case 'account_tree':
-      return Icons.account_tree_outlined;
-    case 'monitoring':
-      return Icons.monitor_heart_outlined;
-    case 'backup':
-      return Icons.backup_outlined;
-    case 'code':
-      return Icons.code_rounded;
-    case 'report':
-      return Icons.report_outlined;
-    case 'rule':
-      return Icons.rule_rounded;
-    default:
-      return Icons.folder_outlined;
-  }
-}
-
-IconData _typeIcon(KnowledgeDocumentType type) {
-  switch (type) {
-    case KnowledgeDocumentType.note:
-      return Icons.description_outlined;
-    case KnowledgeDocumentType.command:
-      return Icons.terminal_rounded;
-    case KnowledgeDocumentType.script:
-      return Icons.code_rounded;
-    case KnowledgeDocumentType.runbook:
-      return Icons.checklist_rtl_rounded;
-    case KnowledgeDocumentType.incident:
-      return Icons.report_problem_outlined;
-    case KnowledgeDocumentType.tutorial:
-      return Icons.school_outlined;
-    case KnowledgeDocumentType.reference:
-      return Icons.menu_book_outlined;
-    case KnowledgeDocumentType.checklist:
-      return Icons.fact_check_outlined;
-  }
-}
-
-/// 知识搜索页（仅返回关键词）。
+/// 知识搜索入口（只回传关键词，实际检索在列表页完成）。
 class _KnowledgeSearchDelegate extends SearchDelegate<String?> {
-  _KnowledgeSearchDelegate({required this.onKeyword});
-
-  final void Function(String) onKeyword;
-
   @override
   List<Widget> buildActions(BuildContext context) => <Widget>[
     if (query.isNotEmpty)
@@ -609,7 +533,5 @@ class _KnowledgeSearchDelegate extends SearchDelegate<String?> {
   }
 
   @override
-  Widget buildSuggestions(BuildContext context) {
-    return buildResults(context);
-  }
+  Widget buildSuggestions(BuildContext context) => buildResults(context);
 }

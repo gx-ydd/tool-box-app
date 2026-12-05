@@ -53,49 +53,29 @@ class _KnowledgeCategoryManagePageState
     String? initialName,
     String? initialDescription,
   }) async {
-    final nameController = TextEditingController(text: initialName ?? '');
-    final descController = TextEditingController(
-      text: initialDescription ?? '',
-    );
-    final result = await showDialog<({String name, String? description})>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(initialName == null ? '新增分类' : '编辑分类'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            TextField(
-              controller: nameController,
-              autofocus: true,
-              decoration: const InputDecoration(labelText: '分类名称'),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            TextField(
-              controller: descController,
-              decoration: const InputDecoration(labelText: '说明（可选）'),
-            ),
-          ],
+    final values = await showTextFormDialog(
+      context,
+      title: initialName == null ? '新增分类' : '编辑分类',
+      fields: <AppFormField>[
+        AppFormField(
+          key: 'name',
+          label: '分类名称',
+          initialValue: initialName ?? '',
+          autofocus: true,
         ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop((
-              name: nameController.text.trim(),
-              description: descController.text.trim().isEmpty
-                  ? null
-                  : descController.text.trim(),
-            )),
-            child: const Text('确定'),
-          ),
-        ],
-      ),
+        AppFormField(
+          key: 'description',
+          label: '说明（可选）',
+          initialValue: initialDescription ?? '',
+        ),
+      ],
     );
-    nameController.dispose();
-    descController.dispose();
-    return result;
+    if (values == null) return null;
+    final description = values['description'] ?? '';
+    return (
+      name: values['name'] ?? '',
+      description: description.isEmpty ? null : description,
+    );
   }
 
   Future<void> _create(String? parentId) async {

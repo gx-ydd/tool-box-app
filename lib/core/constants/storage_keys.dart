@@ -15,12 +15,18 @@ class StorageKeys {
   static const String notificationLastReconcileSummary =
       'notification.last_reconcile_summary';
 
-  // ------------------------------------------------------------ 工作台
+  // ------------------------------------------------------------ 工作页
 
   static const String workspaceShowOverview = 'workspace.show_overview';
   static const String workspaceShowRecentTools = 'workspace.show_recent_tools';
   static const String workspaceShowFavorites = 'workspace.show_favorites';
   static const String workspaceLayoutMode = 'workspace.layout_mode';
+
+  /// 常用工具是否已完成一次性默认初始化（V3.3.0）。
+  ///
+  /// 一旦置为 true，即使清空全部常用工具也不会再次写入默认入口。
+  static const String workspaceShortcutsInitialized =
+      'workspace.shortcuts_initialized';
 
   // ------------------------------------------------------------ 知识库
 
@@ -32,6 +38,22 @@ class StorageKeys {
   static const String knowledgeAiAccessDefault = 'knowledge.ai_access_default';
   static const String knowledgeMaxAttachmentBytes =
       'knowledge.max_attachment_bytes';
+
+  /// 首页最近编辑文档数量（V3.3.0）。
+  static const String knowledgeHomeRecentLimit = 'knowledge.home_recent_limit';
+
+  /// 全部分类页默认折叠（V3.3.0）。
+  static const String knowledgeCategoryDefaultExpanded =
+      'knowledge.category_default_expanded';
+
+  /// 常用分类是否已完成一次性默认初始化（V3.3.0）。
+  static const String knowledgeShortcutsInitialized =
+      'knowledge.shortcuts_initialized';
+
+  // ------------------------------------------------------------ 导航
+
+  /// 默认启动 Tab 的稳定标识（tasks / workspace / knowledge）。
+  static const String navigationDefaultTab = 'navigation.default_tab';
 
   // ------------------------------------------------------------ 全局 AI 悬浮
 

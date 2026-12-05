@@ -84,6 +84,53 @@ class _PendingTasksPageState extends ConsumerState<PendingTasksPage> {
             onPressed: () => context.push(RoutePath.assets),
             icon: const Icon(Icons.inventory_2_outlined),
           ),
+          PopupMenuButton<String>(
+            tooltip: AppStrings.more,
+            icon: const Icon(Icons.more_vert_rounded),
+            onSelected: (value) async {
+              final route = switch (value) {
+                'all' => RoutePath.allTasks,
+                'calendar' => RoutePath.calendar,
+                'categories' => RoutePath.categories,
+                _ => RoutePath.backup,
+              };
+              await context.push(route);
+            },
+            itemBuilder: (context) => const <PopupMenuEntry<String>>[
+              PopupMenuItem<String>(
+                value: 'all',
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.list_alt_rounded),
+                  title: Text(AppStrings.allTasksTitle),
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'calendar',
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.calendar_month_outlined),
+                  title: Text('任务日历'),
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'categories',
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.category_outlined),
+                  title: Text('任务分类'),
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'backup',
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.backup_outlined),
+                  title: Text('数据备份与恢复'),
+                ),
+              ),
+            ],
+          ),
           IconButton(
             tooltip: AppStrings.settings,
             onPressed: () => context.push(RoutePath.settings),

@@ -5,20 +5,19 @@ import 'package:go_router/go_router.dart';
 import '../../../../app/providers/app_providers.dart';
 import '../../../../app/router/route_path.dart';
 import '../../../../app/theme/app_theme.dart';
+import '../../../../core/constants/app_constants.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/exceptions/app_exception.dart';
 import '../../../../core/registry/feature_descriptor.dart';
-import '../../../../core/registry/feature_registry.dart';
-import '../../../../core/utils/date_time_utils.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../../../../core/widgets/app_states.dart';
 import '../providers/workspace_providers.dart';
 import '../widgets/feature_icon.dart';
 
-/// Tab 1：运维工作台。
+/// Tab 2：工作。
 ///
-/// 负责数据概览与功能入口，不承载复杂业务操作。
-/// 所有模块来自 [FeatureRegistry]，新增工具无需修改本页面。
+/// 只展示用户已添加到「我的工具」的入口，不再自动展开全部工具；
+/// 全部工具统一通过「更多工具」页面访问，因此工作页长度只取决于用户添加的数量。
 class WorkspacePage extends ConsumerStatefulWidget {
   const WorkspacePage({super.key});
 
@@ -27,159 +26,98 @@ class WorkspacePage extends ConsumerStatefulWidget {
 }
 
 class _WorkspacePageState extends ConsumerState<WorkspacePage> {
+  bool _editing = false;
+
   Future<void> _refresh() async {
     ref.invalidate(workspaceOverviewProvider);
-    ref.invalidate(workspaceFavoritesProvider);
-    ref.invalidate(workspaceRecentProvider);
-    ref.invalidate(workspaceGroupsProvider);
-    await ref.read(workspaceOverviewProvider.future);
+    ref.invalidate(workspaceShortcutsProvider);
+    ref.invalidate(workspaceCatalogProvider);
+    ref.invalidate(workspaceTrimHintProvider);
+    await ref.read(workspaceShortcutsProvider.future);
   }
 
   Future<void> _openFeature(FeatureDescriptor descriptor) async {
     // 记录使用（只统计次数，不记录任何输入内容）。
-    await ref
-        .read(toolPreferenceServiceProvider)
-        .recordUsage(descriptor.moduleId);
-    if (!mounted) return;
-    final route = descriptor.route;
-    if (route == RoutePath.pending ||
-        route == RoutePath.knowledge ||
-        route == RoutePath.workspace) {
-      context.go(route);
-      return;
+    try {
+      await ref
+          .read(toolPreferenceServiceProvider)
+          .recordUsage(descriptor.moduleId);
+    } on AppException {
+      // 使用统计失败不影响打开工具。
     }
-    await context.push(route);
+    if (!mounted) return;
+    switch (descriptor.route) {
+      case RoutePath.pending:
+      case RoutePath.knowledge:
+      case RoutePath.workspace:
+        context.go(descriptor.route);
+      default:
+        await context.push(descriptor.route);
+        if (!mounted) return;
+        await _refresh();
+    }
+  }
+
+  Future<void> _openMoreTools() async {
+    await context.push(RoutePath.moreTools);
     if (!mounted) return;
     await _refresh();
   }
 
-  Future<void> _showFeatureMenu(FeatureEntry entry) async {
-    final theme = Theme.of(context);
-    final descriptor = entry.descriptor;
-    await showModalBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.all(AppSpacing.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(descriptor.name, style: theme.textTheme.titleMedium),
-                  const SizedBox(height: 4),
-                  Text(
-                    descriptor.description,
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  if (descriptor.isSensitive) ...<Widget>[
-                    const SizedBox(height: 6),
-                    Text(
-                      '敏感功能：不读取、不记录、不发送给 AI',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.error,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (descriptor.supportsFavorite)
-              ListTile(
-                leading: Icon(
-                  entry.isFavorite
-                      ? Icons.star_rounded
-                      : Icons.star_border_rounded,
-                ),
-                title: Text(entry.isFavorite ? '取消收藏' : '加入常用'),
-                onTap: () async {
-                  Navigator.of(sheetContext).pop();
-                  try {
-                    await ref
-                        .read(toolPreferenceServiceProvider)
-                        .toggleFavorite(descriptor.moduleId);
-                    await _refresh();
-                  } on AppException catch (error) {
-                    if (mounted) {
-                      showAppSnack(context, error.message, isError: true);
-                    }
-                  }
-                },
-              ),
-            if (!descriptor.isCore)
-              ListTile(
-                leading: const Icon(Icons.visibility_off_outlined),
-                title: const Text('从工作台隐藏'),
-                onTap: () async {
-                  Navigator.of(sheetContext).pop();
-                  await ref
-                      .read(toolPreferenceServiceProvider)
-                      .setHidden(descriptor.moduleId, true);
-                  await _refresh();
-                },
-              ),
-            ListTile(
-              leading: const Icon(Icons.play_arrow_rounded),
-              title: const Text('打开'),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _openFeature(descriptor);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
+  Future<void> _removeShortcut(FeatureEntry entry) async {
+    try {
+      await ref.read(workspaceShortcutServiceProvider).remove(entry.moduleId);
+      await _refresh();
+      if (!mounted) return;
+      showAppSnack(context, AppStrings.toolRemovedTip);
+    } on AppException catch (error) {
+      if (mounted) showAppSnack(context, error.message, isError: true);
+    }
   }
 
-  Future<void> _reorderFavorites(
-    List<FeatureEntry> favorites,
-    int from,
-    int to,
-  ) async {
-    final ids = favorites.map((item) => item.moduleId).toList();
+  Future<void> _reorder(List<FeatureEntry> entries, int from, int to) async {
+    if (from == to) return;
+    final ids = entries.map((item) => item.moduleId).toList();
     final item = ids.removeAt(from);
-    // onReorderItem 已按「移除后」的下标计算，直接插入即可。
     ids.insert(to.clamp(0, ids.length), item);
     try {
-      await ref.read(toolPreferenceServiceProvider).reorderFavorites(ids);
+      await ref.read(workspaceShortcutServiceProvider).reorder(ids);
       await _refresh();
     } on AppException catch (error) {
       if (mounted) showAppSnack(context, error.message, isError: true);
     }
   }
 
-  Future<void> _search() async {
-    final entries = await ref.read(workspaceEntriesProvider.future);
-    if (!mounted) return;
-    final selected = await showSearch<FeatureDescriptor?>(
-      context: context,
-      delegate: _FeatureSearchDelegate(entries: entries),
+  Future<void> _resetLayout() async {
+    final confirmed = await showConfirmDialog(
+      context,
+      title: AppStrings.resetToolLayout,
+      message: AppStrings.resetToolLayoutConfirm,
+      confirmText: AppStrings.resetToolLayout,
     );
-    if (selected != null) {
-      await _openFeature(selected);
-    }
+    if (!confirmed) return;
+    await ref.read(workspaceShortcutServiceProvider).resetToDefaults();
+    if (!mounted) return;
+    setState(() => _editing = false);
+    await _refresh();
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final overview = ref.watch(workspaceOverviewProvider);
-    final favorites = ref.watch(workspaceFavoritesProvider);
-    final recent = ref.watch(workspaceRecentProvider);
-    final groups = ref.watch(workspaceGroupsProvider);
+    final shortcuts = ref.watch(workspaceShortcutsProvider);
+    final trimHint = ref.watch(workspaceTrimHintProvider);
     final settings = ref.watch(appSettingsServiceProvider);
-    final now = DateTime.now();
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(AppStrings.appName),
+        title: const Text(AppStrings.workspaceTitle),
         actions: <Widget>[
           IconButton(
-            tooltip: '搜索功能',
-            onPressed: _search,
-            icon: const Icon(Icons.search_rounded),
+            tooltip: AppStrings.moreTools,
+            onPressed: _openMoreTools,
+            icon: const Icon(Icons.widgets_outlined),
           ),
           IconButton(
             tooltip: AppStrings.settings,
@@ -202,280 +140,418 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
             120,
           ),
           children: <Widget>[
-            Text(
-              '${DateTimeUtils.formatDate(now)}  ${DateTimeUtils.weekdayLabel(now.weekday)}',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Text(_greeting(now.hour), style: theme.textTheme.titleLarge),
-            const SizedBox(height: AppSpacing.lg),
             if (settings.workspaceShowOverview) ...<Widget>[
               overview.when(
-                data: (value) => _OverviewGrid(overview: value),
-                loading: () =>
-                    const SizedBox(height: 120, child: LoadingView()),
+                data: (value) => _OverviewRow(overview: value),
+                loading: () => const SizedBox(height: 76, child: LoadingView()),
                 error: (error, _) => ErrorState(
-                  message: '概览加载失败',
+                  message: '概览加载失败，请稍后重试',
                   onRetry: () => ref.invalidate(workspaceOverviewProvider),
                 ),
               ),
               const SizedBox(height: AppSpacing.lg),
             ],
-            if (settings.workspaceShowFavorites) ...<Widget>[
-              _SectionHeader(
-                title: '常用功能',
-                subtitle: '长按可取消收藏或拖动调整顺序',
-                trailing: TextButton(
-                  onPressed: () => _openFeature(
-                    FeatureRegistry.find(FeatureRegistry.mfaAuthenticator)!,
+            _SectionHeader(
+              title: AppStrings.myTools,
+              // 编辑模式下一律保留「完成」按钮，避免清空全部入口后困在编辑态。
+              trailing: _editing || !(shortcuts.value?.isEmpty ?? true)
+                  ? TextButton(
+                      onPressed: () => setState(() => _editing = !_editing),
+                      child: Text(
+                        _editing
+                            ? AppStrings.toolsManageDone
+                            : AppStrings.toolsManageMode,
+                      ),
+                    )
+                  : null,
+            ),
+            if (_editing)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                child: Text(
+                  AppStrings.toolsManageHint,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
-                  child: const Text('MFA'),
                 ),
               ),
-              favorites.when(
-                data: (entries) => entries.isEmpty
-                    ? _EmptyHint(text: '长按下方任意功能，选择「加入常用」，最多 ${8} 个')
-                    : SizedBox(
-                        height: 92,
-                        child: ReorderableListView.builder(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: entries.length,
-                          onReorderItem: (from, to) =>
-                              _reorderFavorites(entries, from, to),
-                          itemBuilder: (context, index) {
-                            final entry = entries[index];
-                            return Padding(
-                              key: ValueKey<String>(entry.moduleId),
-                              padding: const EdgeInsets.only(
-                                right: AppSpacing.sm,
-                              ),
-                              child: SizedBox(
-                                width: 96,
-                                child: FeatureTile(
-                                  entry: entry,
-                                  compact: true,
-                                  onTap: () => _openFeature(entry.descriptor),
-                                  onLongPress: () => _showFeatureMenu(entry),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                loading: () => const SizedBox(height: 92, child: LoadingView()),
-                error: (error, _) => Text('加载失败：$error'),
+            shortcuts.when(
+              data: (entries) => _ToolGrid(
+                entries: entries,
+                editing: _editing,
+                onOpen: _openFeature,
+                onRemove: _removeShortcut,
+                onReorder: (from, to) => _reorder(entries, from, to),
+                onMore: _openMoreTools,
               ),
-              const SizedBox(height: AppSpacing.md),
-            ],
-            if (settings.workspaceShowRecentTools) ...<Widget>[
-              recent.when(
-                data: (entries) => entries.isEmpty
-                    ? const SizedBox.shrink()
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          const _SectionHeader(title: '最近使用'),
-                          SizedBox(
-                            height: 70,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: entries.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(width: AppSpacing.sm),
-                              itemBuilder: (context, index) {
-                                final entry = entries[index];
-                                return ActionChip(
-                                  avatar: Icon(
-                                    featureIconOf(entry.descriptor.iconKey),
-                                    size: 16,
-                                  ),
-                                  label: Text(entry.descriptor.name),
-                                  onPressed: () =>
-                                      _openFeature(entry.descriptor),
-                                );
-                              },
-                            ),
-                          ),
-                          const SizedBox(height: AppSpacing.md),
-                        ],
-                      ),
-                loading: () => const SizedBox.shrink(),
-                error: (error, _) => const SizedBox.shrink(),
-              ),
-            ],
-            groups.when(
-              data: (value) => Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  for (final group in FeatureGroup.values) ...<Widget>[
-                    if ((value[group] ?? const <FeatureEntry>[]).isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: AppSpacing.lg),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            _SectionHeader(title: group.label),
-                            GridView.builder(
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: 3,
-                                    crossAxisSpacing: AppSpacing.sm,
-                                    mainAxisSpacing: AppSpacing.sm,
-                                    childAspectRatio: 1.15,
-                                  ),
-                              itemCount: value[group]!.length,
-                              itemBuilder: (context, index) {
-                                final entry = value[group]![index];
-                                return FeatureTile(
-                                  entry: entry,
-                                  onTap: () => _openFeature(entry.descriptor),
-                                  onLongPress: () => _showFeatureMenu(entry),
-                                );
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ],
-              ),
-              loading: () => const SizedBox(height: 200, child: LoadingView()),
+              loading: () => const SizedBox(height: 180, child: LoadingView()),
               error: (error, _) => ErrorState(
-                message: '功能加载失败：$error',
-                onRetry: () => ref.invalidate(workspaceGroupsProvider),
+                message: '工具入口加载失败，请稍后重试',
+                onRetry: () => ref.invalidate(workspaceShortcutsProvider),
               ),
             ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                TextButton.icon(
-                  onPressed: () => _openFeature(
-                    FeatureRegistry.find(FeatureRegistry.businessBackup)!,
+            if (trimHint.value == true)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.md),
+                child: Text(
+                  AppStrings.shortcutsTooManyTip,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
-                  icon: const Icon(Icons.backup_outlined, size: 16),
-                  label: const Text('备份与恢复'),
                 ),
-                TextButton.icon(
-                  onPressed: () async {
-                    final confirmed = await showConfirmDialog(
-                      context,
-                      title: '恢复默认布局',
-                      message: '将清除自定义收藏、排序与隐藏设置，功能本身不受影响。',
-                      confirmText: '恢复默认',
-                    );
-                    if (!confirmed) return;
-                    await ref.read(toolPreferenceServiceProvider).resetLayout();
-                    await _refresh();
-                  },
+              ),
+            if (_editing) ...<Widget>[
+              const SizedBox(height: AppSpacing.lg),
+              Center(
+                child: TextButton.icon(
+                  onPressed: _resetLayout,
                   icon: const Icon(Icons.restart_alt_rounded, size: 16),
-                  label: const Text('恢复默认布局'),
+                  label: const Text(AppStrings.resetToolLayout),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 四列工具宫格，末位固定为「更多工具」入口。
+class _ToolGrid extends StatelessWidget {
+  const _ToolGrid({
+    required this.entries,
+    required this.editing,
+    required this.onOpen,
+    required this.onRemove,
+    required this.onReorder,
+    required this.onMore,
+  });
+
+  final List<FeatureEntry> entries;
+  final bool editing;
+  final void Function(FeatureDescriptor descriptor) onOpen;
+  final Future<void> Function(FeatureEntry entry) onRemove;
+  final void Function(int from, int to) onReorder;
+  final VoidCallback onMore;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final total = entries.length + 1;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (entries.isEmpty && !editing)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest.withValues(
+                alpha: 0.3,
+              ),
+              borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  AppStrings.myToolsEmptyTitle,
+                  style: theme.textTheme.titleSmall,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  AppStrings.myToolsEmptyMessage,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
+            ),
+          ),
+        if (entries.isEmpty && !editing) const SizedBox(height: AppSpacing.md),
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.zero,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: AppConstants.workspaceGridColumns,
+            crossAxisSpacing: AppSpacing.sm,
+            mainAxisSpacing: AppSpacing.sm,
+            // 固定高度而不是固定宽高比：窄屏与系统字体放大时仍能容纳图标 + 两行名称。
+            mainAxisExtent: 84,
+          ),
+          itemCount: total,
+          itemBuilder: (context, index) {
+            if (index >= entries.length) {
+              return _AddMoreTile(onTap: onMore);
+            }
+            final entry = entries[index];
+            final tile = _ShortcutTile(
+              entry: entry,
+              editing: editing,
+              onTap: editing ? null : () => onOpen(entry.descriptor),
+              onRemove: () => onRemove(entry),
+            );
+            if (!editing) return tile;
+            return DragTarget<int>(
+              onWillAcceptWithDetails: (details) => details.data != index,
+              onAcceptWithDetails: (details) => onReorder(details.data, index),
+              builder: (context, candidate, rejected) {
+                return LongPressDraggable<int>(
+                  data: index,
+                  feedback: Material(
+                    color: Colors.transparent,
+                    child: SizedBox(
+                      width: 76,
+                      height: 84,
+                      child: Opacity(
+                        opacity: 0.9,
+                        child: _ShortcutTile(
+                          entry: entry,
+                          editing: false,
+                          onTap: null,
+                          onRemove: null,
+                        ),
+                      ),
+                    ),
+                  ),
+                  childWhenDragging: Opacity(opacity: 0.35, child: tile),
+                  child: tile,
+                );
+              },
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _ShortcutTile extends StatelessWidget {
+  const _ShortcutTile({
+    required this.entry,
+    required this.editing,
+    required this.onTap,
+    required this.onRemove,
+  });
+
+  final FeatureEntry entry;
+  final bool editing;
+  final VoidCallback? onTap;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final descriptor = entry.descriptor;
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      onTap: onTap,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: <Widget>[
+          Container(
+            width: double.infinity,
+            height: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest.withValues(
+                alpha: 0.35,
+              ),
+              borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Icon(
+                  featureIconOf(descriptor.iconKey),
+                  size: 22,
+                  color: descriptor.isSensitive
+                      ? theme.colorScheme.error
+                      : theme.colorScheme.primary,
+                ),
+                const SizedBox(height: 6),
+                Flexible(
+                  child: Text(
+                    descriptor.name,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w500,
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (editing && onRemove != null)
+            // 徽标保持在格子内部：GridView 默认裁剪溢出内容，负偏移会被切掉。
+            Positioned(
+              right: 2,
+              top: 2,
+              child: GestureDetector(
+                onTap: onRemove,
+                child: Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.error,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.remove_rounded,
+                    size: 14,
+                    color: theme.colorScheme.onError,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AddMoreTile extends StatelessWidget {
+  const _AddMoreTile({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      onTap: onTap,
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+          border: Border.all(
+            color: theme.colorScheme.outlineVariant,
+            style: BorderStyle.solid,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Icon(
+              Icons.add_rounded,
+              size: 22,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(height: 6),
+            Flexible(
+              child: Text(
+                AppStrings.moreTools,
+                maxLines: 2,
+                textAlign: TextAlign.center,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w500,
+                  height: 1.2,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
             ),
           ],
         ),
       ),
     );
   }
-
-  String _greeting(int hour) {
-    if (hour < 6) return '夜深了，注意休息';
-    if (hour < 12) return '早上好，今天也保持系统稳定';
-    if (hour < 18) return '下午好，记得处理待办';
-    return '晚上好，适合做一次巡检总结';
-  }
 }
 
-class _OverviewGrid extends StatelessWidget {
-  const _OverviewGrid({required this.overview});
+/// 紧凑业务概览：IT 资产数量、即将到期数量、逾期任务数量。
+class _OverviewRow extends StatelessWidget {
+  const _OverviewRow({required this.overview});
 
   final WorkspaceOverview overview;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    Widget card(
+    Widget cell(
       String label,
       int value,
       IconData icon,
       Color color,
       VoidCallback onTap,
     ) {
-      return InkWell(
-        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.all(AppSpacing.md),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface,
-            borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-            border: Border.all(
-              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
+      return Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.sm,
             ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Icon(icon, size: 18, color: color),
-              const SizedBox(height: AppSpacing.sm),
-              Text(
-                '$value',
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  color: color,
-                  fontWeight: FontWeight.w700,
-                ),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest.withValues(
+                alpha: 0.3,
               ),
-              Text(
-                label,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+              borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Icon(icon, size: 14, color: color),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
+                const SizedBox(height: 4),
+                Text(
+                  '$value',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: color,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );
     }
 
-    return GridView.count(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 2,
-      crossAxisSpacing: AppSpacing.sm,
-      mainAxisSpacing: AppSpacing.sm,
-      childAspectRatio: 1.75,
+    return Row(
       children: <Widget>[
-        card(
-          '今日待处理',
-          overview.pendingToday,
-          Icons.today_outlined,
-          theme.colorScheme.primary,
-          () => context.go(RoutePath.pending),
-        ),
-        card(
-          '已逾期',
-          overview.overdue,
-          Icons.warning_amber_rounded,
-          theme.colorScheme.error,
-          () => context.go(RoutePath.pending),
-        ),
-        card(
+        cell(
           'IT 资产',
           overview.assetTotal,
           Icons.inventory_2_outlined,
-          Colors.teal,
+          theme.colorScheme.primary,
           () => context.push(RoutePath.assets),
         ),
-        card(
+        const SizedBox(width: AppSpacing.sm),
+        cell(
           '30 天内到期',
           overview.assetExpiringSoon,
           Icons.event_busy_outlined,
           Colors.orange,
           () => context.push(RoutePath.assets),
+        ),
+        const SizedBox(width: AppSpacing.sm),
+        cell(
+          '已逾期',
+          overview.overdue,
+          Icons.warning_amber_rounded,
+          theme.colorScheme.error,
+          () => context.go(RoutePath.pending),
         ),
       ],
     );
@@ -483,10 +559,9 @@ class _OverviewGrid extends StatelessWidget {
 }
 
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({required this.title, this.subtitle, this.trailing});
+  const _SectionHeader({required this.title, this.trailing});
 
   final String title;
-  final String? subtitle;
   final Widget? trailing;
 
   @override
@@ -495,117 +570,12 @@ class _SectionHeader extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.sm),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
         children: <Widget>[
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(title, style: theme.textTheme.titleSmall),
-                if (subtitle != null)
-                  Text(
-                    subtitle!,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-              ],
-            ),
-          ),
+          Text(title, style: theme.textTheme.titleSmall),
+          const Spacer(),
           ?trailing,
         ],
       ),
-    );
-  }
-}
-
-class _EmptyHint extends StatelessWidget {
-  const _EmptyHint({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-      ),
-      child: Text(
-        text,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
-    );
-  }
-}
-
-/// 全局功能搜索。
-class _FeatureSearchDelegate extends SearchDelegate<FeatureDescriptor?> {
-  _FeatureSearchDelegate({required this.entries});
-
-  final List<FeatureEntry> entries;
-
-  @override
-  List<Widget> buildActions(BuildContext context) => <Widget>[
-    if (query.isNotEmpty)
-      IconButton(
-        onPressed: () => query = '',
-        icon: const Icon(Icons.close_rounded),
-      ),
-  ];
-
-  @override
-  Widget buildLeading(BuildContext context) => IconButton(
-    onPressed: () => close(context, null),
-    icon: const Icon(Icons.arrow_back_rounded),
-  );
-
-  List<FeatureEntry> get _results {
-    final keyword = query.trim().toLowerCase();
-    if (keyword.isEmpty) return entries;
-    return entries
-        .where((entry) {
-          final descriptor = entry.descriptor;
-          return descriptor.name.toLowerCase().contains(keyword) ||
-              descriptor.description.toLowerCase().contains(keyword) ||
-              descriptor.keywords.any(
-                (word) => word.toLowerCase().contains(keyword),
-              );
-        })
-        .toList(growable: false);
-  }
-
-  @override
-  Widget buildResults(BuildContext context) => buildSuggestions(context);
-
-  @override
-  Widget buildSuggestions(BuildContext context) {
-    final results = _results;
-    if (results.isEmpty) {
-      return const EmptyState(
-        icon: Icons.search_off_rounded,
-        title: '没有匹配的功能',
-        message: '试试「证书」「备份」「JSON」等关键词',
-      );
-    }
-    return ListView(
-      children: <Widget>[
-        for (final entry in results)
-          ListTile(
-            leading: Icon(featureIconOf(entry.descriptor.iconKey)),
-            title: Text(entry.descriptor.name),
-            subtitle: Text(entry.descriptor.description),
-            trailing: entry.descriptor.requiresNetwork
-                ? const Icon(Icons.wifi_rounded, size: 16)
-                : null,
-            onTap: () => close(context, entry.descriptor),
-          ),
-      ],
     );
   }
 }

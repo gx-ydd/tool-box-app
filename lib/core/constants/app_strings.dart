@@ -5,8 +5,12 @@
 class AppStrings {
   AppStrings._();
 
-  static const String appName = '运维任务';
-  static const String appSlogan = '记录每一次巡检，准时提醒每一项运维工作';
+  static const String appName = '工具匣';
+  static const String appEnglishName = 'ToolBox';
+  static const String appSlogan = '工作有序，生活有方。';
+  static const String appDescription =
+      '工具匣是一款本地优先的个人智能工具集合，集待办管理、知识库、IT 资产、'
+      '安全验证、开发运维及实用工具于一体。';
 
   // 通用
   static const String ok = '确定';
@@ -23,8 +27,8 @@ class AppStrings {
   static const String loadFailed = '加载失败，请稍后重试';
   static const String operationFailed = '操作失败，请稍后重试';
 
-  // 底部导航（V3.2.0：工作台 / 待办 / 知识库）
-  static const String tabWorkspace = '工作台';
+  // 底部导航（V3.3.0：待办 / 工作 / 知识库）
+  static const String tabWorkspace = '工作';
   static const String tabTodo = '待办';
   static const String tabKnowledge = '知识库';
 
@@ -199,4 +203,44 @@ class AppStrings {
   static const String assetArchived = '资产已归档';
   static const String assetAiNotConfigured = '尚未配置 AI 服务，无法进行结构化分析';
   static const String assetOcrEmpty = '未识别到文字，请确认截图清晰后重试';
+
+  // 工作页与更多工具（V3.3.0）
+  static const String workspaceTitle = '工作';
+  static const String myTools = '我的工具';
+  static const String myToolsEmptyTitle = '还没有添加任何工具';
+  static const String myToolsEmptyMessage = '点击下方「更多工具」，把常用的功能添加到这里';
+  static const String moreTools = '更多工具';
+  static const String moreToolsTitle = '更多工具';
+  static const String toolsSearchHint = '搜索工具名称、描述或关键词';
+  static const String toolAdded = '已添加';
+  static const String toolAdd = '添加';
+  static const String toolRemove = '移除';
+  static const String toolAddedTip = '已添加到工作页';
+  static const String toolRemovedTip = '已从工作页移除，数据不会受影响';
+  static const String toolsManageMode = '编辑工具';
+  static const String toolsManageDone = '完成';
+  static const String toolsManageHint = '拖动可调整顺序，点击右上角「−」移除快捷入口';
+  static const String resetToolLayout = '恢复默认布局';
+  static const String resetToolLayoutConfirm = '将清除自定义排序并恢复默认工具入口，工具数据本身不受影响。';
+  static const String shortcutsTooManyTip = '工具入口较多，可以移除不常用入口让首页更紧凑。';
+  static const String recordNotFound = '该记录不存在或已被删除。';
+  static const String backToPrevious = '返回';
+
+  // 知识库首页（V3.3.0）
+  static const String knowledgeTitle = '知识库';
+  static const String knowledgeSearchEntry = '搜索知识…';
+  static const String commonCategories = '常用分类';
+  static const String moreCategories = '更多分类';
+  static const String moreCategoriesTitle = '全部分类';
+  static const String knowledgeCategorySearchHint = '搜索分类名称';
+  static const String knowledgeCategoryAdded = '已添加到首页';
+  static const String knowledgeCategoryRemoved = '已从首页移除，分类与文档不受影响';
+  static const String knowledgeDrafts = '草稿';
+  static const String knowledgeRecentEdited = '最近编辑';
+  static const String knowledgeViewAll = '查看全部';
+  static const String categoryDocCount = '篇文档';
+  static const String categoryChildCount = '个子分类';
+  static const String knowledgeNoCommonCategory = '还没有常用分类';
+  static const String knowledgeNoCommonCategoryMessage =
+      '点击「更多分类」，把常用的知识分类添加到首页';
 }

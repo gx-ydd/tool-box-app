@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../exceptions/app_exception.dart';
 import '../utils/logger_utils.dart';
+import 'temp_file_service.dart';
 
 /// 图片来源。
 enum AssetImageSource { camera, gallery }
@@ -17,9 +18,12 @@ enum AssetImageSource { camera, gallery }
 /// 只负责拿到用户选定的图片文件，不做识别、不做业务判断，
 /// 便于后续在任务录入、文档识别等场景复用。
 class ImageSourceService {
-  ImageSourceService({ImagePicker? picker}) : _picker = picker ?? ImagePicker();
+  ImageSourceService({ImagePicker? picker, Directory? tempDirectory})
+    : _picker = picker ?? ImagePicker(),
+      _tempDirectoryOverride = tempDirectory;
 
   final ImagePicker _picker;
+  final Directory? _tempDirectoryOverride;
 
   /// 拍照。用户取消时返回 `null`。
   Future<XFile?> takePhoto() {
@@ -54,6 +58,10 @@ class ImageSourceService {
   ///
   /// 不锁定比例并保留原始分辨率（`compressQuality: 100`）：
   /// 控制台截图文字较小，过度压缩会明显降低识别率。
+  ///
+  /// 裁剪插件的输出位于插件自有缓存目录，文件名不带统一前缀，异常退出后
+  /// 无法被 [TempFileService] 扫描清理。因此把结果统一归档到专用缓存目录，
+  /// 随后删除插件原始输出，避免留下重复副本与无法回收的临时图片。
   Future<String?> crop(String path) {
     return _guard(() async {
       final cropped = await ImageCropper().cropImage(
@@ -72,21 +80,47 @@ class ImageSourceService {
           ),
         ],
       );
-      return cropped?.path;
+      final croppedPath = cropped?.path;
+      if (croppedPath == null || croppedPath.isEmpty) return null;
+      try {
+        final target = await persistToTemp(XFile(croppedPath));
+        if (p.normalize(croppedPath) != p.normalize(target)) {
+          await deleteQuietly(croppedPath);
+        }
+        return target;
+      } on FileSystemException catch (error) {
+        LoggerUtils.w('裁剪输出归档失败，改用插件原始路径：$error');
+        return croppedPath;
+      }
     }, action: '裁剪图片');
   }
 
-  /// 把选中的图片复制到应用临时目录，避免相册原图被清理后无法读取。
+  /// 把选中的图片复制到专用临时缓存目录，避免相册原图被清理后无法读取。
+  ///
+  /// 目录与文件名前缀与 [TempFileService] 保持一致，使统计、启动清理与
+  /// 「清理缓存」能覆盖全部 OCR 流程中间图。
   Future<String> persistToTemp(XFile file) async {
-    final directory = await getTemporaryDirectory();
+    final directory = await _ensureTempDirectory();
     final extension = p.extension(file.path);
     final target = p.join(
       directory.path,
-      'asset_ocr_${DateTime.now().millisecondsSinceEpoch}'
+      '${TempFileService.ocrFilePrefix}'
+      '${DateTime.now().microsecondsSinceEpoch}'
       '${extension.isEmpty ? '.jpg' : extension}',
     );
     await File(file.path).copy(target);
     return target;
+  }
+
+  Future<Directory> _ensureTempDirectory() async {
+    final override = _tempDirectoryOverride;
+    if (override != null) return override;
+    final base = await getTemporaryDirectory();
+    final dir = Directory(p.join(base.path, TempFileService.cacheDirName));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
   }
 
   /// 清理临时图片，失败不影响主流程。

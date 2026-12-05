@@ -255,8 +255,8 @@ chore: 工程维护
 | 维度 | 实际实现 | 说明 |
 | --- | --- | --- |
 | 状态管理 | `flutter_riverpod` 3.x，统一 `Notifier` + 不可变状态类 | 不使用 `StateProvider`/`ChangeNotifierProvider` |
-| 路由 | `go_router` 18.x，`StatefulShellRoute.indexedStack` 三 Tab | 路径常量在 `app/router/route_path.dart` |
-| 数据库 | `sqflite`，`AppDatabase` 统一建表/迁移/外键 | 当前 schema v5（V3.2.0），表结构见 `DATABASE.md` 与 `DATABASE_ERD.md` |
+| 路由 | `go_router` 18.x，`StatefulShellRoute.indexedStack` 三 Tab（待办/工作/知识库） | 路径常量在 `route_path.dart`，Tab 标识在 `app_tab.dart` |
+| 数据库 | `sqflite`，`AppDatabase` 统一建表/迁移/外键 | 当前 schema v6（V3.3.0，新增知识库首页常用分类），见 `DATABASE.md` 与 `DATABASE_ERD.md` |
 | 数据模型 | 手写 `toMap` / `fromMap` | 不使用 freezed / json_serializable |
 | 网络 | `dio`，仅用于 AI 接口 | 无旧版 `HttpClient` 单例 |
 | 配置存储 | `shared_preferences`（`StorageService`） | 非敏感配置 |
@@ -270,6 +270,7 @@ chore: 工程维护
 | 全局同步 | `TaskChangeNotifier` | 广播变更，页面重新查询 SQLite |
 | AI 写入 | `prepare_*` 工具 → `ai_task_operations` → 用户确认 → `AiOperationExecutor` | AI 不允许直接写库 |
 | 国际化 | `flutter_localizations` + 中文文案常量 `AppStrings` | 未启用 gen-l10n（原因见 README） |
+| 常用入口 | `workspace_shortcut_service.dart` + `knowledge_shortcut_service.dart` | 工作页只展示已添加工具；知识库首页只展示常用分类 |
 | 后端 | 无 | 本地优先，无账号体系 |
 | IT 资产 | `features/assets` + `assets` / `asset_import_batches` / `asset_task_links` | 公共字段 + `attributes_json`；`identity_key` 去重 |
 | 本地 OCR | `OcrService`（ML Kit 中文）+ `OcrLayoutParser` + `AssetAiParser` | 图片不外传；流程见 `OCR.md` |
@@ -297,6 +298,11 @@ chore: 工程维护
 
 **依赖红线补充**：`google_mlkit_text_recognition` 固定 0.17.x、`image_cropper` 固定 12.x，
 升级前必须确认 Flutter SDK 版本满足其 `environment` 约束。
+
+**V3.3.0 入口约定**：工作页与知识库首页只渲染用户添加的入口，
+所有功能仍通过「更多工具」（`/workspace/tools`）与「更多分类」
+（`/knowledge/categories/browse`）可达；Tab 顺序由 `AppTabId` 声明顺序决定，
+业务代码禁止写死 `goBranch(0/1/2)`；快捷入口默认值只在数据库写入成功后置位初始化标记。
 
 **目录约定**：`lib/app`（应用装配）、`lib/core`（基础设施，禁止依赖业务模块）、`lib/features/<模块>/{data,domain,presentation}`。
 

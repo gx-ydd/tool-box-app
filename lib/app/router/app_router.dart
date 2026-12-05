@@ -17,8 +17,11 @@ import '../../features/authenticator/presentation/pages/mfa_list_page.dart';
 import '../../features/backup/presentation/pages/backup_page.dart';
 import '../../features/home/presentation/pages/pending_tasks_page.dart';
 import '../../features/knowledge_base/data/models/knowledge_query.dart';
+import '../../features/knowledge_base/presentation/pages/knowledge_categories_browse_page.dart';
+import '../../features/knowledge_base/presentation/pages/knowledge_category_detail_page.dart';
 import '../../features/knowledge_base/presentation/pages/knowledge_category_manage_page.dart';
 import '../../features/knowledge_base/presentation/pages/knowledge_detail_page.dart';
+import '../../features/knowledge_base/presentation/pages/knowledge_drafts_page.dart';
 import '../../features/knowledge_base/presentation/pages/knowledge_edit_page.dart';
 import '../../features/knowledge_base/presentation/pages/knowledge_home_page.dart';
 import '../../features/knowledge_base/presentation/pages/knowledge_list_page.dart';
@@ -35,8 +38,10 @@ import '../../features/tasks/presentation/pages/task_edit_page.dart';
 import '../../features/toolbox/presentation/pages/dev_tools_pages.dart';
 import '../../features/toolbox/presentation/pages/network_tools_pages.dart';
 import '../../features/toolbox/presentation/pages/security_tools_pages.dart';
+import '../../features/workspace/presentation/pages/more_tools_page.dart';
 import '../../features/workspace/presentation/pages/workspace_page.dart';
 import '../presentation/main_shell_page.dart';
+import 'app_tab.dart';
 import 'route_path.dart';
 
 /// 应用路由配置。
@@ -50,35 +55,43 @@ class AppRouter {
   static GoRouter create() {
     return GoRouter(
       navigatorKey: rootNavigatorKey,
-      initialLocation: RoutePath.workspace,
+      // 默认启动进入「待办」（V3.3.0）。
+      initialLocation: AppTabId.defaultTab.location,
       routes: <RouteBase>[
         StatefulShellRoute.indexedStack(
           builder: (context, state, navigationShell) =>
               MainShellPage(navigationShell: navigationShell),
           branches: <StatefulShellBranch>[
-            // Tab 1：工作台
+            // Tab 1：待办
             StatefulShellBranch(
               routes: <RouteBase>[
                 GoRoute(
-                  path: RoutePath.workspace,
-                  builder: (context, state) => const WorkspacePage(),
-                ),
-              ],
-            ),
-            // Tab 2：当前待办
-            StatefulShellBranch(
-              routes: <RouteBase>[
-                GoRoute(
-                  path: RoutePath.pending,
+                  path: AppTabId.tasks.location,
                   builder: (context, state) => const PendingTasksPage(),
                 ),
               ],
             ),
-            // Tab 3：运维知识库
+            // Tab 2：工作
             StatefulShellBranch(
               routes: <RouteBase>[
                 GoRoute(
-                  path: RoutePath.knowledge,
+                  path: AppTabId.workspace.location,
+                  builder: (context, state) => const WorkspacePage(),
+                  routes: <RouteBase>[
+                    GoRoute(
+                      path: 'tools',
+                      parentNavigatorKey: rootNavigatorKey,
+                      builder: (context, state) => const MoreToolsPage(),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            // Tab 3：知识库
+            StatefulShellBranch(
+              routes: <RouteBase>[
+                GoRoute(
+                  path: AppTabId.knowledge.location,
                   builder: (context, state) => const KnowledgeHomePage(),
                 ),
               ],
@@ -208,12 +221,32 @@ class AppRouter {
         GoRoute(
           path: RoutePath.knowledgeNew,
           parentNavigatorKey: rootNavigatorKey,
-          builder: (context, state) => const KnowledgeEditPage(),
+          builder: (context, state) => KnowledgeEditPage(
+            initialCategoryId: state.uri.queryParameters['category'],
+            draftId: state.uri.queryParameters['draft'],
+          ),
         ),
         GoRoute(
           path: RoutePath.knowledgeCategories,
           parentNavigatorKey: rootNavigatorKey,
           builder: (context, state) => const KnowledgeCategoryManagePage(),
+        ),
+        GoRoute(
+          path: RoutePath.knowledgeDrafts,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const KnowledgeDraftsPage(),
+        ),
+        GoRoute(
+          path: RoutePath.knowledgeCategoriesBrowse,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const KnowledgeCategoriesBrowsePage(),
+        ),
+        GoRoute(
+          path: '/knowledge/category/:id',
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => KnowledgeCategoryDetailPage(
+            categoryId: state.pathParameters['id'] ?? '',
+          ),
         ),
         GoRoute(
           path: '/knowledge/doc/:id',

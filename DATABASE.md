@@ -1,6 +1,8 @@
 # 数据库设计
 
-数据库文件：应用文档目录下 `zodiac_ops.db`，当前版本 `5`（V3.2.0）。
+数据库文件：应用文档目录下 `zodiac_ops.db`，当前版本 `6`（V3.3.0）。
+
+> 品牌更名为「工具匣」不改变数据库文件名与存储目录，避免系统把应用识别为全新安装。
 
 - 引擎：SQLite（`sqflite`）
 - 外键：`PRAGMA foreign_keys = ON`（在 `onConfigure` 中开启）
@@ -328,7 +330,7 @@ LIMIT :limit OFFSET :offset;
 
 ## 13. 版本与迁移
 
-- 版本号：`AppConstants.databaseVersion`（当前 `4`）。
+- 版本号：`AppConstants.databaseVersion`（当前 `6`）。
 - 建表：`AppDatabase._createLatestSchema`（全新安装直接建 v4 结构）。
 - 升级：`AppDatabase._migrations`（`目标版本 -> 迁移脚本`），`onUpgrade` 按版本顺序执行，
   每个脚本在 sqflite 提供的同一事务内执行，失败整体回滚。
@@ -347,6 +349,16 @@ LIMIT :limit OFFSET :offset;
 - 降级：`onDatabaseDowngradeDelete`（开发期策略，正式环境应改为显式迁移）。
 
 新增版本步骤：递增版本号 → 在 `_migrations` 中追加脚本 → 更新本文档与 `CHANGELOG.md`。
+
+V3.3.0（v6）只新增一张关系表，未改动任何既有表结构：
+
+| 版本 | 新增内容 |
+|---|---|
+| 2 | 分类体系、到期时间、任务链、AI 操作记录 |
+| 3 | IT 资产、识别批次、资产任务关联 |
+| 4 | 通知六态、失败重试与检查时间 |
+| 5 | MFA、知识库、工具、SSL、备份（23 张表 + 字段扩展） |
+| 6 | `knowledge_category_favorites`（知识库首页常用分类） |
 
 ---
 
@@ -558,6 +570,7 @@ CREATE VIRTUAL TABLE knowledge_search_fts USING fts5(
 | 表 | 字段 | 约束/索引 |
 | --- | --- | --- |
 | tool_favorites | module_id PK, sort_order, created_at, updated_at | `idx_tool_favorites_sort` |
+| knowledge_category_favorites | category_id PK, sort_order, created_at, updated_at | `idx_knowledge_category_favorites_sort` |
 | tool_usage_stats | module_id PK, usage_count(>=0), first_used_at, last_used_at | `idx_tool_usage_recent` |
 | tool_module_preferences | module_id PK, is_hidden, sort_order, updated_at | — |
 | ssl_check_records | id, asset_id(FK SET NULL), hostname, port(CHECK 1~65535), resolved_ip, subject, common_name, issuer, serial_number, fingerprint_sha256, san_json, valid_from, valid_until, hostname_match, chain_trusted, tls_version, certificate_chain_json, check_status, validity_status, elapsed_ms(>=0), error_code, error_message, checked_at | `idx_ssl_records_asset/host/fingerprint` |
@@ -594,3 +607,36 @@ CREATE VIRTUAL TABLE knowledge_search_fts USING fts5(
   由 `TaskCategoryService` 在写入前校验。
 - `knowledge_categories` 的深度限制由业务层保证（SQLite 无法声明递归约束）。
 - FTS5 不可用时自动降级为参数化 LIKE，中文按子串匹配。
+
+## 附录：V3.3.0（schema v6）
+
+### knowledge_category_favorites（知识库首页常用分类）
+
+```sql
+CREATE TABLE IF NOT EXISTS knowledge_category_favorites (
+    category_id TEXT PRIMARY KEY NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY (category_id)
+        REFERENCES knowledge_categories(id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_category_favorites_sort
+ON knowledge_category_favorites (sort_order, category_id);
+```
+
+约定：
+
+- 主键即分类 ID，一个分类只允许添加一次；
+- 不复制分类名称、图标与文档数量，查询时关联 `knowledge_categories` 取实时数据，
+  因此分类改名 / 移动后首页入口自动显示最新名称与路径；
+- 分类删除时由 `ON DELETE CASCADE` 清理入口；分类**停用**只影响首页是否展示，
+  快捷关系保留，重新启用后自动恢复；
+- 移除入口只删除关联关系，不删除分类、子分类与文档；
+- 首页查询固定 3 条 SQL（入口顺序、分类全表、文档计数聚合），
+  子树文档总量在内存中一次遍历汇总，避免 N+1；
+- 默认常用分类（Linux 运维 / Docker / 数据库 / Web 服务）由
+  `KnowledgeShortcutService.ensureInitialized()` 在数据库就绪后一次性写入，
+  写入成功后才记录 `knowledge.shortcuts_initialized`，用户清空后不再写入。

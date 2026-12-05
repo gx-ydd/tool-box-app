@@ -354,6 +354,9 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
           );
         },
       );
+      // 弹层打开期间页面可能已被销毁，此时 _modelController 已 dispose，
+      // 直接写回会触发 "used after being disposed"。
+      if (!mounted) return;
       if (selected != null) {
         setState(() => _modelController.text = selected);
       }

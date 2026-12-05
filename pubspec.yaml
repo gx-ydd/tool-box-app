@@ -1,8 +1,8 @@
 name: zodiac
-description: "轻量级个人运维任务管理工具，支持周期任务、系统通知提醒与 AI 日程规划。"
+description: "工具匣（ToolBox）：本地优先的个人智能工具集合，含待办、知识库、IT 资产、安全验证与实用工具。"
 publish_to: 'none'
 
-version: 3.2.0+10
+version: 3.3.0+11
 
 environment:
   sdk: ^3.12.2

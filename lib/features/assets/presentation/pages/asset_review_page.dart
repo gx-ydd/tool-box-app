@@ -213,40 +213,44 @@ class AssetReviewPage extends ConsumerWidget {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text(AppStrings.assetImportDone),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            for (final line in lines)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text('· $line'),
-              ),
-            if (summary.notices.isNotEmpty) ...<Widget>[
-              const SizedBox(height: AppSpacing.sm),
-              Text(
-                '需要留意：',
-                style: Theme.of(dialogContext).textTheme.labelLarge,
-              ),
-              for (final notice in summary.notices.take(5))
-                Text(
-                  '· $notice',
-                  style: Theme.of(dialogContext).textTheme.bodySmall,
+        // 结果条数与提示文案是动态拼接的，小屏或大字体下允许滚动，
+        // 避免未约束的 Column 触发 RenderFlex overflowed。
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              for (final line in lines)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text('· $line'),
                 ),
-            ],
-            if (outcome.taskMessages.isNotEmpty) ...<Widget>[
-              const SizedBox(height: AppSpacing.sm),
-              Text(
-                '提醒任务：',
-                style: Theme.of(dialogContext).textTheme.labelLarge,
-              ),
-              for (final message in outcome.taskMessages.take(5))
+              if (summary.notices.isNotEmpty) ...<Widget>[
+                const SizedBox(height: AppSpacing.sm),
                 Text(
-                  '· $message',
-                  style: Theme.of(dialogContext).textTheme.bodySmall,
+                  '需要留意：',
+                  style: Theme.of(dialogContext).textTheme.labelLarge,
                 ),
+                for (final notice in summary.notices.take(5))
+                  Text(
+                    '· $notice',
+                    style: Theme.of(dialogContext).textTheme.bodySmall,
+                  ),
+              ],
+              if (outcome.taskMessages.isNotEmpty) ...<Widget>[
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  '提醒任务：',
+                  style: Theme.of(dialogContext).textTheme.labelLarge,
+                ),
+                for (final message in outcome.taskMessages.take(5))
+                  Text(
+                    '· $message',
+                    style: Theme.of(dialogContext).textTheme.bodySmall,
+                  ),
+              ],
             ],
-          ],
+          ),
         ),
         actions: <Widget>[
           FilledButton(

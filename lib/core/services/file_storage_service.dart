@@ -36,6 +36,9 @@ class FileStorageService {
     return dir;
   }
 
+  /// 应用私有存储根目录（知识附件、备份、MFA 备份都在其下）。
+  Future<Directory> rootDirectory() => _ensureRoot();
+
   Future<Directory> subDirectory(String name) async {
     final root = await _ensureRoot();
     final dir = Directory(p.join(root.path, name));

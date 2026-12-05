@@ -10,6 +10,7 @@ import '../router/app_router.dart';
 import '../router/route_path.dart';
 import '../theme/app_theme.dart';
 import '../../core/constants/app_strings.dart';
+import '../../core/exceptions/app_exception.dart';
 import '../../core/security/sensitive_data_guard.dart';
 import '../../core/widgets/app_dialogs.dart';
 import '../../features/ai_assistant/data/models/chat_session.dart';
@@ -658,7 +659,13 @@ class _AiFloatingOverlayState extends ConsumerState<AiFloatingOverlay> {
           );
       return true;
     } on Object catch (error) {
-      if (mounted) showAppSnack(context, '保存失败：$error', isError: true);
+      if (mounted) {
+        showAppSnack(
+          context,
+          userMessageOf(error, fallback: '保存失败，请稍后重试'),
+          isError: true,
+        );
+      }
       return false;
     }
   }

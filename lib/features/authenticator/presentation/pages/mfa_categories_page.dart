@@ -36,31 +36,19 @@ class _MfaCategoriesPageState extends ConsumerState<MfaCategoriesPage> {
   }
 
   Future<String?> _promptName({String? initial}) async {
-    final controller = TextEditingController(text: initial ?? '');
-    final result = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(initial == null ? '新增分类' : '重命名分类'),
-        content: TextField(
-          controller: controller,
+    final values = await showTextFormDialog(
+      context,
+      title: initial == null ? '新增分类' : '重命名分类',
+      fields: <AppFormField>[
+        AppFormField(
+          key: 'name',
+          label: '分类名称',
+          initialValue: initial ?? '',
           autofocus: true,
-          decoration: const InputDecoration(labelText: '分类名称'),
         ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(controller.text.trim()),
-            child: const Text('确定'),
-          ),
-        ],
-      ),
+      ],
     );
-    controller.dispose();
-    return result;
+    return values?['name'];
   }
 
   Future<void> _create() async {

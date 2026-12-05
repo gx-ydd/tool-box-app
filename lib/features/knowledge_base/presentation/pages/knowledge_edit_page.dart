@@ -20,9 +20,20 @@ import '../widgets/knowledge_markdown_view.dart';
 
 /// 知识文档编辑页：Markdown 编辑 + 预览、草稿自动保存、版本与结构化模板。
 class KnowledgeEditPage extends ConsumerStatefulWidget {
-  const KnowledgeEditPage({super.key, this.documentId});
+  const KnowledgeEditPage({
+    super.key,
+    this.documentId,
+    this.initialCategoryId,
+    this.draftId,
+  });
 
   final String? documentId;
+
+  /// 新建文档时预选的分类（从分类详情页进入）。
+  final String? initialCategoryId;
+
+  /// 恢复指定草稿（从草稿列表进入）。为空时使用新生成的草稿 ID。
+  final String? draftId;
 
   @override
   ConsumerState<KnowledgeEditPage> createState() => _KnowledgeEditPageState();
@@ -87,7 +98,7 @@ class _KnowledgeEditPageState extends ConsumerState<KnowledgeEditPage> {
   @override
   void initState() {
     super.initState();
-    _draftId = IdUtils.next();
+    _draftId = widget.draftId ?? IdUtils.next();
     _load();
   }
 
@@ -137,14 +148,22 @@ class _KnowledgeEditPageState extends ConsumerState<KnowledgeEditPage> {
         _pinned = document.isPinned;
         _codeLanguage.text = document.codeLanguage ?? '';
         for (final entry in document.metadata.entries) {
-          _metadata[entry.key] = TextEditingController(
-            text: entry.value is List
+          _setMetadataValue(
+            entry.key,
+            entry.value is List
                 ? (entry.value as List).join('\n')
                 : '${entry.value}',
           );
         }
       } else if (categories.isNotEmpty) {
         _categoryId = categories.first.id;
+      }
+      final initialCategoryId = widget.initialCategoryId;
+      if (document == null && initialCategoryId != null) {
+        final matched = categories.where(
+          (item) => item.id == initialCategoryId,
+        );
+        if (matched.isNotEmpty) _categoryId = matched.first.id;
       }
       _loading = false;
     });
@@ -183,12 +202,23 @@ class _KnowledgeEditPageState extends ConsumerState<KnowledgeEditPage> {
     }
   }
 
+  /// 写入结构化字段值：复用已有 controller，或新建并注册脏标记监听。
+  /// 统一走这里可避免覆盖旧实例造成泄漏与监听丢失，也避免重复 addListener。
+  void _setMetadataValue(String key, String text) {
+    final existing = _metadata[key];
+    if (existing != null) {
+      if (existing.text != text) existing.text = text;
+      return;
+    }
+    _metadata[key] = TextEditingController(text: text)..addListener(_markDirty);
+  }
+
   void _ensureMetadataControllers() {
     for (final field
         in _structuredFields[_type] ?? const <({String key, String label})>[]) {
-      _metadata
-          .putIfAbsent(field.key, () => TextEditingController())
-          .addListener(_markDirty);
+      if (!_metadata.containsKey(field.key)) {
+        _metadata[field.key] = TextEditingController()..addListener(_markDirty);
+      }
     }
   }
 
@@ -210,6 +240,11 @@ class _KnowledgeEditPageState extends ConsumerState<KnowledgeEditPage> {
         ? await draftDao.findByDocument(widget.documentId!)
         : await draftDao.findById(_draftId);
     if (draft == null || draft.isEmpty || !mounted) return;
+    // 从草稿列表明确进入时直接恢复，不再二次询问。
+    if (widget.draftId != null) {
+      _applyDraft(draft);
+      return;
+    }
     final confirmed = await showConfirmDialog(
       context,
       title: '发现未保存的草稿',
@@ -221,6 +256,12 @@ class _KnowledgeEditPageState extends ConsumerState<KnowledgeEditPage> {
       await draftDao.delete(draft.id);
       return;
     }
+    _applyDraft(draft);
+  }
+
+  /// 把草稿内容写入编辑器（不触发二次确认）。
+  void _applyDraft(KnowledgeDraft draft) {
+    if (!mounted) return;
     setState(() {
       _draftId = draft.id;
       _title.text = draft.title;
@@ -231,8 +272,9 @@ class _KnowledgeEditPageState extends ConsumerState<KnowledgeEditPage> {
       _tags.text = draft.tags.join('，');
       final metadata = draft.metadata;
       for (final entry in metadata.entries) {
-        _metadata[entry.key] = TextEditingController(
-          text: entry.value is List
+        _setMetadataValue(
+          entry.key,
+          entry.value is List
               ? (entry.value as List).join('\n')
               : '${entry.value}',
         );

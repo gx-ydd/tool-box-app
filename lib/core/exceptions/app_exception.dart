@@ -58,3 +58,12 @@ class AppException implements Exception {
   String toString() =>
       'AppException(${type.name}): $message${detail == null ? '' : ' | $detail'}';
 }
+
+/// 把任意异常转换为面向用户的提示。
+///
+/// 只有 [AppException] 的 `message` 允许展示给用户；其余异常一律使用兜底文案，
+/// 原始异常与堆栈只写日志，禁止出现在界面上。
+String userMessageOf(Object error, {String fallback = '操作失败，请稍后重试'}) {
+  if (error is AppException) return error.message;
+  return fallback;
+}

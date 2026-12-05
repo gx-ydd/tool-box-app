@@ -69,6 +69,16 @@ class KnowledgeFileDao {
     return ((rows.first['c'] as int?) ?? 0) > 0;
   }
 
+  /// 全部已登记的文件（含可用的与异常的），用于孤立文件巡检。
+  Future<List<KnowledgeFile>> listAll({int limit = 5000}) async {
+    final rows = await _db.query(
+      table,
+      orderBy: 'created_at ASC',
+      limit: limit,
+    );
+    return rows.map(KnowledgeFile.fromMap).toList(growable: false);
+  }
+
   Future<List<KnowledgeFile>> listUnavailable() async {
     final rows = await _db.query(table, where: "storage_status <> 'available'");
     return rows.map(KnowledgeFile.fromMap).toList(growable: false);

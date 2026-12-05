@@ -1,5 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 
+import '../../../../core/utils/date_time_utils.dart';
+
 import '../models/knowledge_version.dart';
 
 /// 知识历史版本访问对象。
@@ -155,5 +157,38 @@ class KnowledgeDraftDao {
   Future<int> count() async {
     final rows = await _db.rawQuery('SELECT COUNT(*) AS c FROM $table');
     return (rows.first['c'] as int?) ?? 0;
+  }
+
+  /// 删除空白草稿（标题与正文为空、无标签、无附件）。
+  ///
+  /// 编辑页打开时会立即创建草稿记录并按间隔自动保存；用户反复进出
+  /// 但未输入任何内容时会留下空壳记录。启动时清理，避免无限堆积。
+  Future<int> deleteEmpty({DateTime? before}) async {
+    final cutoff = DateTimeUtils.toUtcMs(
+      before ?? DateTime.now().subtract(const Duration(hours: 1)),
+    );
+    return _db.rawDelete(
+      '''
+      DELETE FROM $table
+      WHERE trim(title) = ''
+        AND trim(content) = ''
+        AND (summary IS NULL OR trim(summary) = '')
+        AND tags_json = '[]'
+        AND attachments_json = '[]'
+        AND updated_at < ?
+      ''',
+      <Object?>[cutoff],
+    );
+  }
+
+  /// 删除长期未更新的草稿（默认 30 天）。
+  ///
+  /// 只删除「未保存为正式文档」的编辑内容，正式文档与历史版本不受影响。
+  Future<int> deleteUpdatedBefore(DateTime cutoff) async {
+    return _db.delete(
+      table,
+      where: 'updated_at < ?',
+      whereArgs: <Object?>[DateTimeUtils.toUtcMs(cutoff)],
+    );
   }
 }

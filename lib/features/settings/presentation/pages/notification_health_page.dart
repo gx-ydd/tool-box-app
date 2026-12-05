@@ -111,8 +111,10 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
       ),
       body: healthAsync.when(
         loading: () => const LoadingView(message: '正在检查提醒状态…'),
-        error: (error, stackTrace) =>
-            ErrorState(message: '检查失败：$error', onRetry: _refresh),
+        error: (error, stackTrace) => ErrorState(
+          message: userMessageOf(error, fallback: '检查失败，请稍后重试'),
+          onRetry: _refresh,
+        ),
         data: (data) => _HealthBody(
           health: data,
           requestingExact: _requestingExact,
@@ -453,7 +455,11 @@ class _HealthBody extends ConsumerWidget {
       );
     } on Object catch (error) {
       if (!context.mounted) return;
-      showAppSnack(context, '修复失败：$error', isError: true);
+      showAppSnack(
+        context,
+        userMessageOf(error, fallback: '修复失败，请稍后重试'),
+        isError: true,
+      );
     }
   }
 

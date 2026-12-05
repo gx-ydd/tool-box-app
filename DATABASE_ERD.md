@@ -1,6 +1,6 @@
 # 数据库 ERD（DATABASE_ERD）
 
-数据库：SQLite `zodiac_ops.db`，schema 版本 **5**（V3.2.0）。
+数据库：SQLite `zodiac_ops.db`，schema 版本 **6**（V3.3.0）。
 
 ## 1. 任务与资产
 
@@ -117,3 +117,14 @@ backup_records（仅元数据）
 | asset_renewal_records | assets / task_instances | RESTRICT / SET NULL |
 | chat_messages | chat_sessions | CASCADE |
 | backup_records | — | 无外键 |
+
+## 7. 知识库首页常用分类（V3.3.0 / schema v6）
+
+```text
+knowledge_categories (1) ──< (N) knowledge_category_favorites
+```
+
+- 主键为 `category_id`，一个分类只能出现在首页一次；排序在 `sort_order`。
+- `ON DELETE CASCADE`：删除分类时自动清理首页入口。
+- 表内不存分类名称/图标/文档数量，展示时关联 `knowledge_categories` 与文档聚合，
+  分类改名、移动、停用都不需要回写入口数据。

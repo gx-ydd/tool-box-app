@@ -32,6 +32,14 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // Flutter Gradle 插件默认对 release 开启 R8（isMinifyEnabled）与
+            // 资源压缩（isShrinkResources）。这里只补充本项目的 keep 规则：
+            // google_mlkit_text_recognition 引用了未打包的韩文/日文/天城文选项类，
+            // 缺少规则时 R8 会以 “Missing class” 中断 release 构建。
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }

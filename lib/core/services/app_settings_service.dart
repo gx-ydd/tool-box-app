@@ -59,6 +59,22 @@ class AppSettingsService {
   Future<void> setWorkspaceShowFavorites(bool value) =>
       _storage.setBool(StorageKeys.workspaceShowFavorites, value);
 
+  /// 常用工具是否已完成一次性默认初始化。
+  bool get workspaceShortcutsInitialized =>
+      _storage.getBool(StorageKeys.workspaceShortcutsInitialized) ?? false;
+
+  Future<void> setWorkspaceShortcutsInitialized(bool value) =>
+      _storage.setBool(StorageKeys.workspaceShortcutsInitialized, value);
+
+  // ------------------------------------------------------------ 导航
+
+  /// 默认启动 Tab（稳定标识，见 `AppTabId`）。
+  String get navigationDefaultTab =>
+      _storage.getString(StorageKeys.navigationDefaultTab) ?? 'tasks';
+
+  Future<void> setNavigationDefaultTab(String tabId) =>
+      _storage.setString(StorageKeys.navigationDefaultTab, tabId);
+
   // ------------------------------------------------------------ 知识库
 
   KnowledgeLayoutMode get knowledgeLayoutMode => KnowledgeLayoutMode.fromWire(
@@ -96,6 +112,29 @@ class AppSettingsService {
   int get knowledgeMaxAttachmentBytes =>
       _storage.getInt(StorageKeys.knowledgeMaxAttachmentBytes) ??
       AppConstants.maxKnowledgeAttachmentBytes;
+
+  /// 首页最近编辑文档数量（默认 5，限制在 1~20 之间）。
+  int get knowledgeHomeRecentLimit =>
+      (_storage.getInt(StorageKeys.knowledgeHomeRecentLimit) ??
+              AppConstants.knowledgeHomeRecentLimit)
+          .clamp(1, 20);
+
+  Future<void> setKnowledgeHomeRecentLimit(int value) =>
+      _storage.setInt(StorageKeys.knowledgeHomeRecentLimit, value.clamp(1, 20));
+
+  /// 全部分类页默认折叠。
+  bool get knowledgeCategoryDefaultExpanded =>
+      _storage.getBool(StorageKeys.knowledgeCategoryDefaultExpanded) ?? false;
+
+  Future<void> setKnowledgeCategoryDefaultExpanded(bool value) =>
+      _storage.setBool(StorageKeys.knowledgeCategoryDefaultExpanded, value);
+
+  /// 常用分类是否已完成一次性默认初始化。
+  bool get knowledgeShortcutsInitialized =>
+      _storage.getBool(StorageKeys.knowledgeShortcutsInitialized) ?? false;
+
+  Future<void> setKnowledgeShortcutsInitialized(bool value) =>
+      _storage.setBool(StorageKeys.knowledgeShortcutsInitialized, value);
 
   // ------------------------------------------------------------ AI 悬浮
 

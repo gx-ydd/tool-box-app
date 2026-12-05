@@ -6,18 +6,21 @@ class RoutePath {
 
   // ------------------------------------------------------------ 底部 Tab
 
-  /// Tab 1：工作台。
+  /// Tab 1：工作（用户添加的常用工具）。
   static const String workspace = '/workspace';
 
-  /// Tab 2：当前待办。
+  /// Tab 2：当前待办（默认启动）。
   static const String pending = '/pending';
 
-  /// Tab 3：运维知识库。
+  /// Tab 3：知识库。
   static const String knowledge = '/knowledge';
+
+  /// 更多工具（工作页「更多工具」入口）。
+  static const String moreTools = '/workspace/tools';
 
   // ------------------------------------------------------------ 任务
 
-  /// 全部任务（由工作台或待办页更多菜单进入）。
+  /// 全部任务（由工作页或待办页更多菜单进入）。
   static const String allTasks = '/all';
 
   /// 新建任务。
@@ -76,6 +79,16 @@ class RoutePath {
 
   /// 知识历史版本。
   static String knowledgeVersionsOf(String id) => '/knowledge/doc/$id/versions';
+
+  /// 知识草稿列表。
+  static const String knowledgeDrafts = '/knowledge/drafts';
+
+  /// 全部分类浏览（首页「更多分类」入口）。
+  static const String knowledgeCategoriesBrowse =
+      '/knowledge/categories/browse';
+
+  /// 知识分类详情（参数为分类 ID）。
+  static String knowledgeCategoryOf(String id) => '/knowledge/category/$id';
 
   // ------------------------------------------------------------ MFA
 
@@ -154,4 +167,55 @@ class RoutePath {
 
   /// 安全与隐私设置。
   static const String securitySettings = '/settings/security';
+
+  /// 已在路由器中注册的静态路径。
+  ///
+  /// 用于校验 FeatureRegistry 中的模块路由是否真实可达：
+  /// 注册表新增模块时，如果这里没有对应路径，回归测试会失败，
+  /// 避免出现「注册了工具但没有页面」的空入口。
+  static const List<String> registered = <String>[
+    workspace,
+    pending,
+    knowledge,
+    moreTools,
+    allTasks,
+    taskNew,
+    calendar,
+    assistant,
+    aiSettings,
+    assets,
+    assetImport,
+    assetReview,
+    knowledgeNew,
+    knowledgeSearch,
+    knowledgeList,
+    knowledgeCategories,
+    knowledgeCategoriesBrowse,
+    knowledgeDrafts,
+    mfa,
+    mfaAdd,
+    mfaCategories,
+    mfaBackup,
+    passwordGenerator,
+    hashTool,
+    qrTool,
+    sslTool,
+    dnsTool,
+    tcpTool,
+    httpTool,
+    subnetTool,
+    jsonTool,
+    base64Tool,
+    urlTool,
+    uuidTool,
+    timestampTool,
+    cronTool,
+    jwtTool,
+    regexTool,
+    settings,
+    notificationHealth,
+    categories,
+    categoryNew,
+    backup,
+  ];
 }

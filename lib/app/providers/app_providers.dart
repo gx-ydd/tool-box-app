@@ -13,7 +13,9 @@ import '../../core/services/ocr_service.dart';
 import '../../core/services/qr_scan_service.dart';
 import '../../core/services/secure_storage_service.dart';
 import '../../core/services/storage_service.dart';
+import '../../core/services/storage_usage_service.dart';
 import '../../core/services/system_settings_service.dart';
+import '../../core/services/temp_file_service.dart';
 import '../../core/services/timezone_service.dart';
 import '../../features/authenticator/data/dao/asset_mfa_relation_dao.dart';
 import '../../features/authenticator/data/dao/mfa_account_dao.dart';
@@ -38,6 +40,7 @@ import '../../features/ai_assistant/domain/services/ai_operation_validator.dart'
 import '../../features/ai_assistant/domain/services/ai_task_operation_service.dart';
 import '../../features/knowledge_base/data/dao/knowledge_attachment_dao.dart';
 import '../../features/knowledge_base/data/dao/knowledge_category_dao.dart';
+import '../../features/knowledge_base/data/dao/knowledge_category_favorite_dao.dart';
 import '../../features/knowledge_base/data/dao/knowledge_document_dao.dart';
 import '../../features/knowledge_base/data/dao/knowledge_relation_dao.dart';
 import '../../features/knowledge_base/data/dao/knowledge_tag_dao.dart';
@@ -46,6 +49,7 @@ import '../../features/knowledge_base/domain/services/knowledge_attachment_servi
 import '../../features/knowledge_base/domain/services/knowledge_category_service.dart';
 import '../../features/knowledge_base/domain/services/knowledge_document_service.dart';
 import '../../features/knowledge_base/domain/services/knowledge_search_service.dart';
+import '../../features/knowledge_base/domain/services/knowledge_shortcut_service.dart';
 import '../../features/backup/domain/services/business_backup_service.dart';
 import '../../features/ssl_checker/data/dao/ssl_record_dao.dart';
 import '../../features/ssl_checker/domain/services/ssl_asset_service.dart';
@@ -54,6 +58,7 @@ import '../../features/toolbox/domain/dns_resolver.dart';
 import '../../features/toolbox/domain/network_probe_service.dart';
 import '../../features/toolbox/domain/password_generator.dart';
 import '../../features/workspace/domain/tool_preference_service.dart';
+import '../../features/workspace/domain/workspace_shortcut_service.dart';
 import '../../features/assets/data/dao/asset_dao.dart';
 import '../../features/assets/data/dao/asset_import_batch_dao.dart';
 import '../../features/assets/data/repositories/asset_repository.dart';
@@ -126,6 +131,22 @@ final Provider<AppSettingsService> appSettingsServiceProvider =
 /// 应用私有文件存储（知识附件、备份文件）。
 final Provider<FileStorageService> fileStorageServiceProvider =
     Provider<FileStorageService>((ref) => FileStorageService());
+
+/// 缓存目录临时图片管理（OCR 中间图、裁剪输出）。
+///
+/// 使用进程内单例：清理时需要知道哪些文件正被识别流程使用。
+final Provider<TempFileService> tempFileServiceProvider =
+    Provider<TempFileService>((ref) => TempFileService());
+
+/// 存储占用统计与安全清理（设置页「存储空间」）。
+final Provider<StorageUsageService> storageUsageServiceProvider =
+    Provider<StorageUsageService>(
+      (ref) => StorageUsageService(
+        database: ref.watch(appDatabaseProvider),
+        fileStorage: ref.watch(fileStorageServiceProvider),
+        tempFiles: ref.watch(tempFileServiceProvider),
+      ),
+    );
 
 /// 认证加密服务（AES-256-GCM + PBKDF2）。
 final Provider<EncryptionService> encryptionServiceProvider =
@@ -225,6 +246,21 @@ final Provider<KnowledgeCategoryDao> knowledgeCategoryDaoProvider =
       (ref) => KnowledgeCategoryDao(ref.watch(appDatabaseProvider).db),
     );
 
+final Provider<KnowledgeCategoryFavoriteDao>
+knowledgeCategoryFavoriteDaoProvider = Provider<KnowledgeCategoryFavoriteDao>(
+  (ref) => KnowledgeCategoryFavoriteDao(ref.watch(appDatabaseProvider).db),
+);
+
+final Provider<KnowledgeShortcutService> knowledgeShortcutServiceProvider =
+    Provider<KnowledgeShortcutService>(
+      (ref) => KnowledgeShortcutService(
+        favoriteDao: ref.watch(knowledgeCategoryFavoriteDaoProvider),
+        categoryDao: ref.watch(knowledgeCategoryDaoProvider),
+        documentDao: ref.watch(knowledgeDocumentDaoProvider),
+        settings: ref.watch(appSettingsServiceProvider),
+      ),
+    );
+
 final Provider<KnowledgeDocumentDao> knowledgeDocumentDaoProvider =
     Provider<KnowledgeDocumentDao>(
       (ref) => KnowledgeDocumentDao(ref.watch(appDatabaseProvider).db),
@@ -312,6 +348,15 @@ final Provider<ToolPreferenceService> toolPreferenceServiceProvider =
         ref.watch(appDatabaseProvider).db,
         usageEnabled: () =>
             ref.read(appSettingsServiceProvider).toolUsageStatsEnabled,
+      ),
+    );
+
+/// 工作页「我的工具」：常用工具、添加/移除、排序与默认入口初始化。
+final Provider<WorkspaceShortcutService> workspaceShortcutServiceProvider =
+    Provider<WorkspaceShortcutService>(
+      (ref) => WorkspaceShortcutService(
+        preferences: ref.watch(toolPreferenceServiceProvider),
+        settings: ref.watch(appSettingsServiceProvider),
       ),
     );
 

@@ -135,8 +135,8 @@ class NotificationService {
   final SystemSettingsService _systemSettings;
 
   static const String channelId = 'ops_task_reminder';
-  static const String channelName = '运维任务提醒';
-  static const String channelDescription = '运维任务的定时与周期提醒通知';
+  static const String channelName = '工具匣提醒';
+  static const String channelDescription = '待办与周期任务的定时提醒通知';
 
   static const String categoryId = 'ops_task_actions';
   static const String actionOpen = 'open';
@@ -439,7 +439,7 @@ class NotificationService {
         return ExactAlarmRequestResult(
           outcome: ExactAlarmRequestOutcome.failed,
           granted: false,
-          message: '无法打开系统授权页面，请手动进入「设置 → 应用 → 运维任务 → 权限」开启闹钟和提醒',
+          message: '无法打开系统授权页面，请手动进入「设置 → 应用 → 工具匣 → 权限」开启闹钟和提醒',
           errorDetail: '$reason${detail == null ? '' : '：$detail'}',
         );
     }
@@ -636,7 +636,7 @@ class NotificationService {
     try {
       await _plugin.show(
         id: AppConstants.overdueSummaryNotificationId,
-        title: '有 $count 个运维任务已逾期',
+        title: '有 $count 个待办已逾期',
         body: '打开应用查看并处理。为避免打扰，逾期提醒仅汇总发送一次。',
         notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails(

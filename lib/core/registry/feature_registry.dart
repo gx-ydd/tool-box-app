@@ -47,7 +47,7 @@ class FeatureRegistry {
     FeatureDescriptor(
       moduleId: pendingTasks,
       name: '当前待办',
-      description: '全部未处理的运维任务',
+      description: '全部未处理的任务',
       iconKey: 'checklist',
       group: FeatureGroup.operations,
       route: RoutePath.pending,
@@ -67,7 +67,7 @@ class FeatureRegistry {
     ),
     FeatureDescriptor(
       moduleId: newTask,
-      name: '新增运维任务',
+      name: '新增任务',
       description: '创建一次性或周期任务',
       iconKey: 'add_task',
       group: FeatureGroup.operations,
@@ -78,8 +78,8 @@ class FeatureRegistry {
     ),
     FeatureDescriptor(
       moduleId: calendar,
-      name: '运维日历',
-      description: '按月查看每日运维任务',
+      name: '任务日历',
+      description: '按月查看每日任务',
       iconKey: 'calendar',
       group: FeatureGroup.operations,
       route: RoutePath.calendar,
@@ -88,7 +88,7 @@ class FeatureRegistry {
     ),
     FeatureDescriptor(
       moduleId: assetList,
-      name: 'IT 资产管理',
+      name: 'IT 资产',
       description: '资产清单与到期时间',
       iconKey: 'assets',
       group: FeatureGroup.operations,
@@ -99,7 +99,7 @@ class FeatureRegistry {
     ),
     FeatureDescriptor(
       moduleId: assetOcr,
-      name: 'OCR 智能识图',
+      name: '智能识图',
       description: '本机识别截图文字并结构化',
       iconKey: 'ocr',
       group: FeatureGroup.operations,
@@ -109,7 +109,7 @@ class FeatureRegistry {
     ),
     FeatureDescriptor(
       moduleId: assetImport,
-      name: '资产智能导入',
+      name: '拍照导入资产',
       description: '拍照识别云资源并批量导入',
       iconKey: 'camera',
       group: FeatureGroup.operations,

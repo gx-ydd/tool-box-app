@@ -1,5 +1,118 @@
 # 变更记录
 
+## [未发布] - 2026-12-05
+
+弹窗控制器生命周期与布局稳定性修复（不提升 `pubspec.yaml` 版本号，待发版时统一处理）。
+
+### 修复
+
+- **知识分类管理 / MFA 分类弹窗崩溃**：`await showDialog` 返回后立即 dispose
+  `TextEditingController`，而对话框退出动画期间子树仍会 rebuild，触发
+  `A TextEditingController was used after being disposed`；随后 Flutter 用
+  `ErrorWidget` 替换出错输入框，超长错误文本塞进 `Column(mainAxisSize: min)`
+  又连锁产生 `RenderFlex overflowed`。新增公共 `showTextFormDialog`，控制器由
+  弹窗自身 `State` 创建并在 `dispose()` 中释放，生命周期与退出动画对齐；
+  两处调用方改为复用该组件，`content` 用 `SingleChildScrollView` 包裹。
+- **知识编辑页草稿恢复**：`_applyDraft` 覆盖 metadata 控制器导致旧实例泄漏与
+  监听丢失；`_ensureMetadataControllers` 每次调用重复 `addListener`。统一改为
+  `_setMetadataValue`（复用或新建并只注册一次监听）。
+- **模型选择写回**：AI 设置页 `await showModalBottomSheet` 后无条件写
+  `_modelController.text`，页面若在弹层期间被销毁会写已释放对象；补 `mounted` 检查。
+- **导入结果弹窗**：动态拼接的结果说明改为可滚动内容，避免小屏/大字体下溢出。
+
+### 验证
+
+- 新增 `test/dialog_controller_lifecycle_test.dart`（7 例）：覆盖确定/取消返回值、
+  初始值回填、退出动画逐帧无异常、小屏 + 字体放大 + 模拟键盘不溢出、两个业务页面
+  弹窗链路及落库。
+- `dart format` 266 文件；`dart analyze` 0 问题；`flutter test` **429 用例全部通过**。
+
+## [3.3.1] - 2026-12-05
+
+版本名称：应用体积及存储空间专项优化。详细数据与结论见
+[APP_SIZE_OPTIMIZATION_REPORT.md](APP_SIZE_OPTIMIZATION_REPORT.md)。
+
+### 新增
+
+- **Release 构建可用**：新增 `android/app/proguard-rules.pro`，对
+  `google_mlkit_text_recognition` 引用的未打包语言选项类与 Play Core 延迟组件定向放行，
+  解决 R8 `Missing class` 导致的 release 构建失败；`build.gradle.kts` 接入 `proguardFiles`。
+  此前工程实际上只能分发 Debug 包（189.60 MiB），本次起可产出通用 Release、分架构 APK 与 AAB。
+- **分架构 / AAB 发布形态**：`--split-per-abi` 输出 ARM64 41.81 MiB、ARM32 34.30 MiB、
+  x86_64 44.78 MiB；AAB 83.82 MiB；`--split-debug-info` 保留 3 份符号文件。
+- **临时文件生命周期管理**：新增 `TempFileService`（专用缓存目录 `zodiac_temp`、
+  统一 `asset_ocr_` 前缀、活跃登记、过期/全量清理）；拍照与裁剪输出统一归档，
+  裁剪后删除插件原始输出；识别流程在替换/重置时及时释放上一张临时图。
+- **启动存储维护**：新增 `StartupMaintenanceService`，清理过期临时图、空白/过期草稿、
+  无引用的孤立附件；不触碰正式业务数据。
+- **设置页存储空间**：新增 `StorageUsageSection`，分类展示数据库/缓存/附件/备份占用，
+  应用本体显示「未知」不伪造；清理前显示预计释放空间；覆盖 loading/empty(error) 三态。
+- 新增 `StorageUsageService`、`formatBytes` 与 `test/storage_optimization_test.dart`（13 例）。
+
+### 变更
+
+- 附件 DAO 增加 `listAll()`，服务增加 `purgeUnreferenced()`；草稿 DAO 增加
+  `deleteEmpty()` / `deleteUpdatedBefore()`；清理缓存时执行
+  `PRAGMA wal_checkpoint(TRUNCATE)` 与 `PRAGMA optimize`（不做 `VACUUM`）。
+- `main()` 接入启动维护，并与运行期识别流程共用同一个 `TempFileService` 实例。
+
+### 结论与验证
+
+- 未删除、未升级、未降级任何第三方依赖；28 个直接依赖全部有实际业务引用。
+- 「约 300MB」为 Debug 包解压 + 构建中间目录 + 安装后展开的混合口径；
+  推荐发布的 ARM64 Release 为 41.81 MiB（< 60MB 目标），35MB 目标因离线 OCR/二维码/
+  Flutter 引擎刚性成本未达成。
+- `dart format` 265 文件 0 改动；`dart analyze` 0 问题；`flutter test` **422 用例全部通过**。
+- 未完成：Debug 包重新构建在本机 Gradle 配置阶段停滞（沿用 16:55 已有真实产物）；
+  真机安装后体积、离线 OCR、MFA、通知、备份恢复等真机验收未执行；iOS 构建未验证。
+
+## [3.3.0] - 2026-12-05
+
+版本名称：品牌升级、界面精简与稳定性优化。
+
+### 新增（均为已有能力的入口/管理方式调整，不新增独立业务功能）
+
+- **我的工具**：工作页改为用户自定义快捷入口，默认四列宫格，末位固定「更多工具」；
+  长按进入编辑模式，可拖动排序、移除入口、恢复默认布局。默认入口一次性初始化：
+  IT 资产、全部任务、智能识图、虚拟 MFA、SSL 证书检测、提醒健康检查。
+- **更多工具页**：按「运维管理 / 安全工具 / 网络工具 / 开发工具」分组展示全部工具，
+  支持搜索、已添加状态、添加/移除，点击工具主体可直接使用（不要求先添加）。
+- **常用分类**：知识库首页只展示用户添加的分类，支持任意层级（如「数据库 / MySQL」），
+  展示图标、名称、父级路径与文档数量；长按可移除入口。
+- **更多分类页**：搜索分类、逐级展开（默认折叠）、查看路径/子分类数/文档数、
+  添加或移除首页入口，并可进入分类管理与分类详情。
+- **分类详情页**：面包屑路径、直接子分类、当前分类文档列表（搜索 / 排序 / 分页 /
+  新增文档），不在同一页面展开全部后代节点。
+- **草稿列表页**：列出自动保存的草稿，可继续编辑或删除；编辑页支持指定草稿恢复。
+- **数据库 schema v6**：新增 `knowledge_category_favorites`（分类 ID 主键 + 排序，
+  外键 `ON DELETE CASCADE`）与 `idx_knowledge_category_favorites_sort`。
+
+### 变更
+
+- 应用版本 `3.2.0+10` → `3.3.0+11`，数据库版本 `5` → `6`。
+- 用户可见名称统一为「工具匣 / ToolBox」，标语「工作有序，生活有方。」；
+  Android `android:label`、iOS `CFBundleDisplayName`、`MaterialApp.title`、
+  关于页、通知渠道显示名同步更新。
+- 底部 Tab 顺序调整为 **待办 / 工作 / 知识库**，默认启动进入待办；
+  引入 `AppTabId` 稳定标识，导航不再依赖硬编码下标。
+- 工作页不再自动展开全部工具分组；原「工作台」更名为「工作」。
+- 知识库首页不再展示全部分类树与统计大卡，改为紧凑摘要 + 快捷入口 + 常用分类。
+- 快捷入口不再有 8 个上限（软提示 12 个以上可精简）。
+
+### 修复
+
+- 工作页 / 知识库首页失败时把异常原文展示给用户 → 统一使用 `userMessageOf` 兜底文案。
+- 小屏 + 系统字体放大时工具宫格与分类卡片 `RenderFlex overflowed`：
+  改用固定 `mainAxisExtent` + `Flexible` 文本，分类卡片合并路径与数量为一行。
+- 空/缺失数据与无效 ID：分类详情、文档详情、资产详情、任务详情、MFA 编辑页
+  统一提示「该记录不存在或已被删除。」，不再崩溃。
+- 编辑模式下清空全部工具入口后无法退出编辑态 → 编辑态始终保留「完成」按钮。
+- 知识编辑页从草稿列表进入时重复弹出「发现未保存的草稿」确认。
+
+### 未完成
+
+- 应用图标仍为 V3.2.0 资源，新品牌图标需要设计资源/生成授权，见优化报告「已知限制」。
+
 ## [3.2.0] - 2026-12-04
 
 版本名称：运维工作台、安全工具箱及知识库。

@@ -248,7 +248,7 @@ void main() {
     await db.close();
   }
 
-  test('v4 升级到 v5：新表与字段就绪，历史数据完整保留', () async {
+  test('v4 升级到最新版本：v5 与 v6 新表字段就绪，历史数据完整保留', () async {
     await createV4Database();
 
     final database = await AppDatabase.open(
@@ -257,9 +257,9 @@ void main() {
     );
     final db = database.db;
 
-    // 版本
+    // 版本：迁移始终升级到当前 schema 版本（v4 -> v5 -> v6）
     final version = await db.getVersion();
-    expect(version, 5);
+    expect(version, AppDatabase.schemaVersion);
 
     // 历史数据保留
     final tasks = await db.query('tasks');

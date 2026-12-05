@@ -6,6 +6,7 @@ import '../../features/tasks/data/models/builtin_categories.dart';
 import '../constants/app_constants.dart';
 import '../utils/logger_utils.dart';
 import 'schema_v5.dart';
+import 'schema_v6.dart';
 
 /// SQLite 数据库访问入口。
 ///
@@ -273,6 +274,9 @@ class AppDatabase {
 
     // V3.2.0：新增 MFA、知识库、工具、SSL、备份等表，并扩展既有表字段。
     await SchemaV5.apply(db);
+
+    // V3.3.0：知识库首页常用分类。
+    await SchemaV6.apply(db);
   }
 
   /// 资产表结构，建表与迁移共用同一份定义，避免两处漂移。
@@ -368,6 +372,7 @@ class AppDatabase {
         3: _migrateToV3,
         4: _migrateToV4,
         5: _migrateToV5,
+        6: _migrateToV6,
       };
 
   /// v1 -> v2：新增分类体系、到期时间、任务链与 AI 操作记录。
@@ -616,5 +621,17 @@ class AppDatabase {
 
     await KnowledgeFts.ensure(db);
     LoggerUtils.i('数据库已升级到 v5：MFA、知识库、工具与备份');
+  }
+
+  /// v5 -> v6：新增知识库首页常用分类。
+  ///
+  /// 迁移原则：
+  /// - 只新增一张关系表与索引，历史分类、文档、附件、任务、资产全部不动；
+  /// - 表结构使用 `IF NOT EXISTS`，重复执行不会报错；
+  /// - 不在此处写入默认常用分类：默认入口属于用户偏好，
+  ///   由 `KnowledgeShortcutService` 在数据库就绪后一次性初始化。
+  static Future<void> _migrateToV6(Database db) async {
+    await SchemaV6.apply(db);
+    LoggerUtils.i('数据库已升级到 v6：知识库首页常用分类');
   }
 }

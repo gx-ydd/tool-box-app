@@ -165,6 +165,22 @@ class KnowledgeAttachmentService {
     return removed;
   }
 
+  /// 清理「文件记录存在但当前文档、历史版本与草稿都不再引用」的附件。
+  ///
+  /// 与 [cleanupOrphans] 的差异：覆盖状态为 available 的孤立文件
+  /// （例如解除关联时清理失败、导入中断后遗留）。只在应用启动且没有
+  /// 进行中的附件写入时调用，避免误删正在创建的文件。
+  Future<int> purgeUnreferenced() async {
+    var removed = 0;
+    for (final file in await _fileDao.listAll()) {
+      if (await _fileDao.isReferenced(file.id)) continue;
+      await _fileStorage.deleteQuietly(file.storagePath);
+      await _fileDao.delete(file.id);
+      removed++;
+    }
+    return removed;
+  }
+
   Future<void> _cleanupIfUnused(String fileId) async {
     if (await _fileDao.isReferenced(fileId)) return;
     final file = await _fileDao.findById(fileId);

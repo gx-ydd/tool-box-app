@@ -21,6 +21,9 @@ class ToolPreferenceService {
   static const String usageTable = 'tool_usage_stats';
   static const String preferenceTable = 'tool_module_preferences';
 
+  /// 统一的写入时间（UTC 毫秒）。
+  int get now => DateTimeUtils.toUtcMs(DateTime.now());
+
   /// 全量功能条目（含收藏、隐藏、排序与使用统计）。
   Future<List<FeatureEntry>> entries() async {
     final favorites = await _favoriteMap();
@@ -47,16 +50,19 @@ class ToolPreferenceService {
     return result;
   }
 
-  /// 收藏功能（按用户排序）。
+  /// 常用工具（工作页「我的工具」的唯一数据来源，按用户排序）。
+  ///
+  /// V3.3.0 起不再限制数量：工作页长度只取决于用户主动添加的入口数量。
   Future<List<FeatureEntry>> favorites() async {
     final all = await entries();
     final list = all
         .where((entry) => entry.isFavorite && entry.canFavorite)
         .toList();
-    list.sort((a, b) => a.favoriteOrder.compareTo(b.favoriteOrder));
-    return list
-        .take(AppConstants.maxWorkspaceFavorites)
-        .toList(growable: false);
+    list.sort((a, b) {
+      final byOrder = a.favoriteOrder.compareTo(b.favoriteOrder);
+      return byOrder != 0 ? byOrder : a.moduleId.compareTo(b.moduleId);
+    });
+    return list;
   }
 
   /// 最近使用的工具（不含敏感模块的输入内容，仅统计次数）。
@@ -101,44 +107,90 @@ class ToolPreferenceService {
 
   /// 切换收藏；返回切换后的状态。
   Future<bool> toggleFavorite(String moduleId) async {
-    final descriptor = FeatureRegistry.find(moduleId);
-    if (descriptor == null) {
-      throw const AppException(AppErrorType.validation, '功能模块不存在');
-    }
-    if (!descriptor.supportsFavorite) {
-      throw const AppException(AppErrorType.validation, '该功能不支持收藏');
-    }
-    final current = await isFavorite(moduleId);
-    final now = DateTimeUtils.toUtcMs(DateTime.now());
-    if (current) {
-      await _db.delete(
-        favoriteTable,
-        where: 'module_id = ?',
-        whereArgs: <Object?>[moduleId],
-      );
+    if (await isFavorite(moduleId)) {
+      await removeFavorite(moduleId);
       return false;
     }
-    final rows = await _db.rawQuery(
-      'SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM $favoriteTable',
-    );
-    final nextOrder = (rows.first['n'] as int?) ?? 0;
-    await _db.insert(favoriteTable, <String, Object?>{
-      'module_id': moduleId,
-      'sort_order': nextOrder,
-      'created_at': now,
-      'updated_at': now,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await addFavorite(moduleId);
     return true;
   }
 
-  Future<void> reorderFavorites(List<String> moduleIds) async {
-    if (moduleIds.length > AppConstants.maxWorkspaceFavorites) {
-      throw const AppException(
-        AppErrorType.validation,
-        '最多可收藏 ${AppConstants.maxWorkspaceFavorites} 个功能',
-      );
+  /// 添加到工作页；已存在时返回 `false`（不产生重复入口）。
+  Future<bool> addFavorite(String moduleId) async {
+    final descriptor = FeatureRegistry.find(moduleId);
+    if (descriptor == null || !descriptor.isEnabled) {
+      throw const AppException(AppErrorType.validation, '功能模块不存在或已停用');
     }
-    final now = DateTimeUtils.toUtcMs(DateTime.now());
+    if (!descriptor.supportsFavorite) {
+      throw const AppException(AppErrorType.validation, '该功能不支持添加到工作页');
+    }
+    if (await isFavorite(moduleId)) return false;
+    final nextOrder = await _nextFavoriteOrder();
+    await _insertFavorite(moduleId, nextOrder);
+    return true;
+  }
+
+  /// 从工作页移除快捷入口：只删除收藏关系，不触碰该功能的任何业务数据。
+  Future<bool> removeFavorite(String moduleId) async {
+    final removed = await _db.delete(
+      favoriteTable,
+      where: 'module_id = ?',
+      whereArgs: <Object?>[moduleId],
+    );
+    return removed > 0;
+  }
+
+  /// 常用工具 ID（按排序）。初始化默认入口前用于判断用户是否已有配置。
+  Future<List<String>> favoriteIds() async {
+    final rows = await _db.query(
+      favoriteTable,
+      columns: <String>['module_id'],
+      orderBy: 'sort_order ASC, module_id ASC',
+    );
+    return <String>[
+      for (final row in rows)
+        if (row['module_id'] is String) row['module_id'] as String,
+    ];
+  }
+
+  /// 批量写入收藏（单事务），用于默认入口初始化与恢复默认布局。
+  ///
+  /// 已存在的模块会被跳过，因此重复执行不会产生重复入口。
+  Future<void> setFavorites(List<String> moduleIds) async {
+    final valid = <String>[
+      for (final id in moduleIds)
+        if (FeatureRegistry.find(id)?.isEnabled ?? false) id,
+    ];
+    await _db.transaction((txn) async {
+      await txn.delete(favoriteTable);
+      for (var i = 0; i < valid.length; i++) {
+        await txn.insert(favoriteTable, <String, Object?>{
+          'module_id': valid[i],
+          'sort_order': i,
+          'created_at': now,
+          'updated_at': now,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    });
+  }
+
+  Future<int> _nextFavoriteOrder() async {
+    final rows = await _db.rawQuery(
+      'SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM $favoriteTable',
+    );
+    return (rows.first['n'] as int?) ?? 0;
+  }
+
+  Future<void> _insertFavorite(String moduleId, int sortOrder) async {
+    await _db.insert(favoriteTable, <String, Object?>{
+      'module_id': moduleId,
+      'sort_order': sortOrder,
+      'created_at': now,
+      'updated_at': now,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> reorderFavorites(List<String> moduleIds) async {
     final batch = _db.batch();
     for (var i = 0; i < moduleIds.length; i++) {
       batch.update(

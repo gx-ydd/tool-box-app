@@ -3,28 +3,27 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../app/providers/app_providers.dart';
 import '../../../../core/registry/feature_descriptor.dart';
 
-/// 工作台运维概览数据（全部来自 SQLite）。
+/// 工作页业务概览（全部来自 SQLite，保持紧凑，不承载任务列表）。
 class WorkspaceOverview {
   const WorkspaceOverview({
-    required this.pendingToday,
-    required this.overdue,
-    required this.totalOpen,
     required this.assetTotal,
     required this.assetExpiringSoon,
+    required this.overdue,
   });
 
-  final int pendingToday;
-  final int overdue;
-  final int totalOpen;
+  /// IT 资产总数。
   final int assetTotal;
+
+  /// 30 天内到期的资产数量。
   final int assetExpiringSoon;
 
+  /// 已逾期的任务数量。
+  final int overdue;
+
   static const WorkspaceOverview empty = WorkspaceOverview(
-    pendingToday: 0,
-    overdue: 0,
-    totalOpen: 0,
     assetTotal: 0,
     assetExpiringSoon: 0,
+    overdue: 0,
   );
 }
 
@@ -36,34 +35,25 @@ final FutureProvider<WorkspaceOverview> workspaceOverviewProvider =
       final assetTotal = await assetRepository.count();
       final expiring = await assetRepository.expiringSoon(days: 30);
       return WorkspaceOverview(
-        pendingToday: stats.pendingToday,
-        overdue: stats.overdue,
-        totalOpen: stats.totalOpen,
         assetTotal: assetTotal,
         assetExpiringSoon: expiring.length,
+        overdue: stats.overdue,
       );
     });
 
-/// 收藏功能（按用户排序）。
-final FutureProvider<List<FeatureEntry>> workspaceFavoritesProvider =
+/// 我的工具：工作页唯一展示的工具入口（用户已添加，按自定义顺序）。
+final FutureProvider<List<FeatureEntry>> workspaceShortcutsProvider =
     FutureProvider<List<FeatureEntry>>(
-      (ref) => ref.watch(toolPreferenceServiceProvider).favorites(),
+      (ref) => ref.watch(workspaceShortcutServiceProvider).shortcuts(),
     );
 
-/// 最近使用的工具。
-final FutureProvider<List<FeatureEntry>> workspaceRecentProvider =
+/// 全部可用工具，供「更多工具」页搜索、分组浏览与添加/移除。
+final FutureProvider<List<FeatureEntry>> workspaceCatalogProvider =
     FutureProvider<List<FeatureEntry>>(
-      (ref) => ref.watch(toolPreferenceServiceProvider).recent(),
+      (ref) => ref.watch(workspaceShortcutServiceProvider).catalog(),
     );
 
-/// 按分组划分的功能宫格。
-final FutureProvider<Map<FeatureGroup, List<FeatureEntry>>>
-workspaceGroupsProvider = FutureProvider<Map<FeatureGroup, List<FeatureEntry>>>(
-  (ref) => ref.watch(toolPreferenceServiceProvider).grouped(),
+/// 入口数量是否已多到需要提示精简。
+final FutureProvider<bool> workspaceTrimHintProvider = FutureProvider<bool>(
+  (ref) => ref.watch(workspaceShortcutServiceProvider).shouldSuggestTrim(),
 );
-
-/// 全局功能搜索。
-final FutureProvider<List<FeatureEntry>> workspaceEntriesProvider =
-    FutureProvider<List<FeatureEntry>>(
-      (ref) => ref.watch(toolPreferenceServiceProvider).entries(),
-    );

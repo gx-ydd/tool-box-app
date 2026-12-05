@@ -11,6 +11,7 @@ import '../../../../core/services/notification_service.dart';
 import '../../../../core/utils/platform_utils.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../providers/settings_providers.dart';
+import '../widgets/storage_usage_section.dart';
 
 /// 本地数据统计。
 final FutureProvider<({int total, int active, int pending})> dataStatsProvider =
@@ -259,6 +260,9 @@ class SettingsPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
+          const _SectionLabel('存储空间'),
+          const StorageUsageSection(),
+          const SizedBox(height: AppSpacing.lg),
           const _SectionLabel(AppStrings.about),
           Card(
             child: Column(
@@ -266,7 +270,14 @@ class SettingsPage extends ConsumerWidget {
                 const ListTile(
                   leading: Icon(Icons.info_outline_rounded),
                   title: Text(AppStrings.appName),
-                  subtitle: Text(AppStrings.appSlogan),
+                  subtitle: Text(
+                    '${AppStrings.appEnglishName} · ${AppStrings.appSlogan}',
+                  ),
+                ),
+                const ListTile(
+                  leading: Icon(Icons.description_outlined),
+                  title: Text('应用简介'),
+                  subtitle: Text(AppStrings.appDescription),
                 ),
                 ListTile(
                   leading: const Icon(Icons.tag_rounded),

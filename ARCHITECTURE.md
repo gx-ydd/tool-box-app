@@ -213,14 +213,14 @@ AssetTaskLinkService → TaskService → 续费提醒任务 + asset_task_links
 lib/
 ├── app/
 │   ├── shell/ai_floating_overlay.dart      # 全局 AI 悬浮入口 + 半屏面板
-│   └── router/app_router.dart              # 三 Tab + 全部新页面路由
+│   └── router/app_router.dart              # 三 Tab（V3.3.0：待办/工作/知识库）+ 全部页面路由
 ├── core/
 │   ├── database/schema_v5.dart             # v5 DDL / 字段扩展 / 内置数据 / FTS5
 │   ├── registry/                           # FeatureRegistry / FeatureDescriptor
 │   ├── security/                           # 加密、剪贴板、生物识别、敏感数据守卫
 │   └── services/app_settings_service.dart  # 新增配置项（工作台/知识库/MFA/网络/备份）
 ├── features/
-│   ├── workspace/                          # 工作台页面、收藏/最近使用、ToolPreferenceService
+│   ├── workspace/                          # 工作页：我的工具、更多工具、ToolPreferenceService
 │   ├── authenticator/                      # MFA（TOTP、URI 解析、密钥存储、锁定、备份）
 │   ├── knowledge_base/                     # 知识库（分类/文档/标签/版本/草稿/附件/检索）
 │   ├── toolbox/                            # 安全/网络/开发工具（纯 Dart 域逻辑 + 页面）
@@ -232,6 +232,47 @@ lib/
 
 - 页面只依赖 Provider，业务逻辑在 `domain/services`，数据访问在 `data/dao`；
 - 纯算法（TOTP、Cron、子网、哈希、加密）不依赖 Flutter，可直接单元测试；
-- 新增工具只需在 `FeatureRegistry` 声明，工作台自动出现，无需改页面；
+- 新增工具只需在 `FeatureRegistry` 声明，即可在「更多工具」出现并允许添加到工作页；
 - MFA 密钥与 AI 隔离由服务层保证（`MfaSecretStore` 校验解锁会话；
   `SensitiveDataGuard` 控制入口与脱敏）。
+
+---
+
+## V3.3.0 结构调整
+
+品牌升级为「工具匣」后，导航与首页结构做了收敛式调整，未改动既有分层：
+
+```text
+lib/app/router/
+├── app_tab.dart          # Tab 稳定标识（tasks / workspace / knowledge）+ 默认启动页
+├── route_path.dart       # 唯一路径来源；registered 列表用于校验注册表路由可达
+└── app_router.dart       # branches 顺序按 AppTabId 声明生成
+
+lib/features/workspace/
+├── domain/workspace_shortcut_service.dart   # 我的工具：默认入口一次初始化 / 增删 / 排序
+├── presentation/pages/workspace_page.dart   # 只渲染已添加工具（四列宫格 + 更多工具）
+└── presentation/pages/more_tools_page.dart  # 全部工具：搜索 / 分组 / 添加移除 / 直接打开
+
+lib/features/knowledge_base/
+├── data/dao/knowledge_category_favorite_dao.dart      # 首页常用分类（schema v6）
+├── domain/services/knowledge_shortcut_service.dart    # 默认常用分类 / 关联查询 / 增删排序
+├── presentation/pages/knowledge_home_page.dart        # 快捷入口 + 常用分类 + 最近编辑 5 篇
+├── presentation/pages/knowledge_categories_browse_page.dart  # 更多分类（默认折叠）
+├── presentation/pages/knowledge_category_detail_page.dart    # 分类详情（直接子分类 + 文档）
+└── presentation/pages/knowledge_drafts_page.dart      # 草稿列表（继续编辑 / 删除）
+```
+
+关键约定：
+
+- **Tab 与页面映射单一来源**：`AppTabId` 的声明顺序即底部顺序，`AppRouter` 按
+  `location` 生成分支，业务代码禁止写死 `goBranch(0/1/2)`。
+- **入口可配置，功能不删减**：工作页与知识库首页只渲染用户添加的入口，
+  但所有功能仍通过「更多工具」「更多分类」可达，路由与页面未删除。
+- **快捷入口唯一事实来源**：工具入口只读 `tool_favorites`，分类入口只读
+  `knowledge_category_favorites`；模块/分类的名称、图标、路由与文档数量实时关联，
+  不复制到入口表，避免双写不一致。
+- **默认入口一次性初始化**：`workspace.shortcuts_initialized` 与
+  `knowledge.shortcuts_initialized` 在数据库写入成功后才置位；老用户已有配置直接继承，
+  用户清空后不再重写。
+- **首屏性能**：工作页只查询已添加工具；知识库首页固定 3 条 SQL（入口、分类、计数聚合），
+  不递归加载全部层级，最近编辑数量受配置限制。

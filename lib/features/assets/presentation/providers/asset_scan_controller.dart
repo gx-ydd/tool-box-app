@@ -192,7 +192,11 @@ class AssetScanController extends Notifier<AssetScanState> {
   Future<void> _recognize(String path, AssetImageSource source) async {
     final previous = state.imagePath;
     final picker = ref.read(imageSourceServiceProvider);
+    final tempFiles = ref.read(tempFileServiceProvider);
+    // 当前图片在识别期间不允许被缓存清理删除。
+    tempFiles.markActive(path);
     if (previous != null && previous != path) {
+      tempFiles.unmarkActive(previous);
       await picker.deleteQuietly(previous);
     }
 
@@ -430,6 +434,8 @@ class AssetScanController extends Notifier<AssetScanState> {
     final path = state.imagePath;
     state = const AssetScanState();
     if (path != null) {
+      // 显式离开识别流程后立即释放临时文件，避免用户在相册/相机往返时堆积。
+      ref.read(tempFileServiceProvider).unmarkActive(path);
       await ref.read(imageSourceServiceProvider).deleteQuietly(path);
     }
   }

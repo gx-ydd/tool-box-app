@@ -2,15 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/constants/app_strings.dart';
 import '../../features/ai_assistant/presentation/providers/ai_panel_provider.dart';
 import '../providers/app_providers.dart';
+import '../router/app_tab.dart';
 import '../shell/ai_floating_overlay.dart';
 
-/// 主框架：底部三个 Tab（工作台 / 待办 / 知识库）。
+/// 主框架：底部三个 Tab（待办 / 工作 / 知识库）。
 ///
 /// 使用 `StatefulShellRoute.indexedStack` 保留各 Tab 的导航栈、滚动位置与筛选状态；
-/// 全局 AI 助手以悬浮入口叠加在内容之上，不再占用底部 Tab。
+/// 全局 AI 助手以悬浮入口叠加在内容之上，不占用底部 Tab。
+/// Tab 顺序与页面的对应关系由 [AppTabId] 决定，避免硬编码下标错位。
 class MainShellPage extends ConsumerStatefulWidget {
   const MainShellPage({super.key, required this.navigationShell});
 
@@ -47,12 +48,25 @@ class _MainShellPageState extends ConsumerState<MainShellPage>
     }
   }
 
+  IconData _iconOf(AppTabId tab, {required bool selected}) {
+    switch (tab) {
+      case AppTabId.tasks:
+        return selected
+            ? Icons.checklist_rtl_rounded
+            : Icons.checklist_outlined;
+      case AppTabId.workspace:
+        return selected ? Icons.grid_view_rounded : Icons.grid_view_outlined;
+      case AppTabId.knowledge:
+        return selected ? Icons.menu_book_rounded : Icons.menu_book_outlined;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final panelOpen = ref.watch(aiPanelOpenProvider);
     return PopScope(
       // 面板展开时返回键只关闭面板。
-      // 否则系统返回会把承载整个工作台的 Shell 路由弹掉，工作台导航树与其上的
+      // 否则系统返回会把承载整个工作区的 Shell 路由弹掉，导航树与其上的
       // 悬浮层在同一帧被销毁，容易触发渲染对象重复 detach 的框架断言。
       canPop: !panelOpen,
       onPopInvokedWithResult: (didPop, result) {
@@ -62,32 +76,26 @@ class _MainShellPageState extends ConsumerState<MainShellPage>
       child: Scaffold(
         body: AiFloatingOverlay(child: widget.navigationShell),
         bottomNavigationBar: NavigationBar(
-          selectedIndex: widget.navigationShell.currentIndex,
+          selectedIndex: AppTabId.fromIndex(
+            widget.navigationShell.currentIndex,
+          ).tabIndex,
           onDestinationSelected: (index) {
             // 切换 Tab 时收起 AI 面板，避免面板遮挡新页面。
             ref.read(aiPanelOpenProvider.notifier).close();
             widget.navigationShell.goBranch(
-              index,
+              AppTabId.fromIndex(index).tabIndex,
               // 再次点击当前 Tab 时回到该分支的初始页面。
               initialLocation: index == widget.navigationShell.currentIndex,
             );
           },
-          destinations: const <NavigationDestination>[
-            NavigationDestination(
-              icon: Icon(Icons.dashboard_outlined),
-              selectedIcon: Icon(Icons.dashboard_rounded),
-              label: AppStrings.tabWorkspace,
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.checklist_outlined),
-              selectedIcon: Icon(Icons.checklist_rtl_rounded),
-              label: AppStrings.tabTodo,
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.menu_book_outlined),
-              selectedIcon: Icon(Icons.menu_book_rounded),
-              label: AppStrings.tabKnowledge,
-            ),
+          destinations: <NavigationDestination>[
+            for (final tab in AppTabId.values)
+              NavigationDestination(
+                icon: Icon(_iconOf(tab, selected: false)),
+                selectedIcon: Icon(_iconOf(tab, selected: true)),
+                label: tab.label,
+                tooltip: tab.label,
+              ),
           ],
         ),
       ),

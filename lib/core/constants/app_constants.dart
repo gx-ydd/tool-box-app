@@ -2,14 +2,29 @@
 class AppConstants {
   const AppConstants._();
 
-  static const String appName = '运维任务';
-  static const String appVersion = '3.2.0';
+  /// 中文名称（用户可见）。
+  static const String appName = '工具匣';
+
+  /// 英文名称（用户可见）。
+  static const String appEnglishName = 'ToolBox';
+
+  /// 品牌标语。
+  static const String appSlogan = '工作有序，生活有方。';
+
+  /// 应用简介。
+  static const String appDescription =
+      '工具匣是一款本地优先的个人智能工具集合，集待办管理、知识库、IT 资产、'
+      '安全验证、开发运维及实用工具于一体。';
+
+  static const String appVersion = '3.3.0';
 
   /// 本地数据库文件名。
+  ///
+  /// 品牌更名不改变数据库文件名，避免系统将应用识别为全新安装而丢失历史数据。
   static const String databaseName = 'zodiac_ops.db';
 
   /// 数据库版本号。新增迁移脚本时必须同步递增。
-  static const int databaseVersion = 5;
+  static const int databaseVersion = 6;
 
   /// 列表分页大小。
   static const int pageSize = 20;
@@ -68,7 +83,7 @@ class AppConstants {
   // ------------------------------------------------------------ V3.2.0
 
   /// 应用版本名称，用于「关于」与备份文件头。
-  static const String appVersionName = 'V3.2.0 运维工作台、安全工具箱及知识库';
+  static const String appVersionName = 'V3.3.0 品牌升级、界面精简与稳定性优化';
 
   /// 知识分类最大层级（UI 与业务层共同限制）。
   static const int maxKnowledgeCategoryDepth = 5;
@@ -97,11 +112,20 @@ class AppConstants {
   /// 知识草稿自动保存间隔（秒）。
   static const int knowledgeAutoSaveSeconds = 5;
 
-  /// 工作台最多展示的收藏功能数量。
-  static const int maxWorkspaceFavorites = 8;
+  /// 工作页常用工具数量提示阈值（软提示，不限制添加）。
+  ///
+  /// V3.3.0 起工作页改用「我的工具」宫格，长度只取决于用户主动添加的数量，
+  /// 因此不再设置硬性上限，仅在超过该数量时提示可以移除不常用入口。
+  static const int workspaceShortcutHintThreshold = 12;
 
-  /// 工作台最近使用工具数量。
+  /// 工作页每行展示的工具入口数量（按屏宽自适应）。
+  static const int workspaceGridColumns = 4;
+
+  /// 工作页最近使用工具数量。
   static const int maxRecentTools = 4;
+
+  /// 知识库首页最近编辑文档数量默认值。
+  static const int knowledgeHomeRecentLimit = 5;
 
   /// MFA 默认验证码周期（秒）。
   static const int mfaDefaultPeriodSeconds = 30;
