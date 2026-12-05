@@ -256,7 +256,7 @@ chore: 工程维护
 | --- | --- | --- |
 | 状态管理 | `flutter_riverpod` 3.x，统一 `Notifier` + 不可变状态类 | 不使用 `StateProvider`/`ChangeNotifierProvider` |
 | 路由 | `go_router` 18.x，`StatefulShellRoute.indexedStack` 三 Tab | 路径常量在 `app/router/route_path.dart` |
-| 数据库 | `sqflite`，`AppDatabase` 统一建表/迁移/外键 | 当前 schema v4，表结构见 `DATABASE.md` |
+| 数据库 | `sqflite`，`AppDatabase` 统一建表/迁移/外键 | 当前 schema v5（V3.2.0），表结构见 `DATABASE.md` 与 `DATABASE_ERD.md` |
 | 数据模型 | 手写 `toMap` / `fromMap` | 不使用 freezed / json_serializable |
 | 网络 | `dio`，仅用于 AI 接口 | 无旧版 `HttpClient` 单例 |
 | 配置存储 | `shared_preferences`（`StorageService`） | 非敏感配置 |
@@ -300,7 +300,22 @@ chore: 工程维护
 
 **目录约定**：`lib/app`（应用装配）、`lib/core`（基础设施，禁止依赖业务模块）、`lib/features/<模块>/{data,domain,presentation}`。
 
-**质量门禁**：提交前必须 `dart format .`、`flutter analyze`（0 error/warning）、`flutter test` 全部通过（当前 205 个用例）。
+**按钮布局约定**：主题里 `FilledButton` / `OutlinedButton` 的 `minimumSize` 是
+`Size.fromHeight(...)`，宽度为 `double.infinity`（让按钮在 `Column` 中占满整行）。
+放进 `Row` 的非 flex 子项、`OverflowBar` 等**横向无界**容器会触发
+`BoxConstraints forces an infinite width` 并让整页渲染失败。因此：
+- 横向排列时用 `Expanded` 包裹，或显式设置 `AppTheme.horizontalButtonStyle()`；
+- 新增页面若在运行时崩溃，先看是否是这类无限宽约束。
+
+**Riverpod 生命周期约定**：`ConsumerState` 里 `dispose()`、`ValueNotifier` 监听回调、
+`Timer` 回调**禁止访问 `ref`**——Riverpod 3 的 `ref` 依赖 `BuildContext`，元素失活后
+会抛 `Using "ref" when a widget is about to or has been unmounted`；在 `dispose()`
+里抛错还会让紧随其后的 `removeListener` 不执行，造成监听器泄漏并二次报错。
+需要的服务一律在 `initState` 取好存成字段，并配合 `_disposed` / `mounted` 判断。
+原生侧注意：Android 使用 `local_auth` 必须让 `MainActivity` 继承 `FlutterFragmentActivity`
+并声明 `USE_BIOMETRIC`，改基类后需完整重建。
+
+**质量门禁**：提交前必须 `dart format .`、`flutter analyze`（0 error/warning）、`flutter test` 全部通过（当前 367 个用例）。
 
 **已知环境限制**：当前开发环境无法完成 `flutter build apk` / `flutter build ios`（Flutter SDK 缓存写入受限、maven 网络超时、Xcode 不完整），构建验证需在完整环境中执行。
 

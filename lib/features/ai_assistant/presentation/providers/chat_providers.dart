@@ -216,7 +216,7 @@ class ChatNotifier extends Notifier<ChatState> {
 
   // -------------------------------------------------------------- 发送消息
 
-  Future<void> send(String text) async {
+  Future<void> send(String text, {String? contextNote}) async {
     final content = text.trim();
     if (content.isEmpty || state.isGenerating) return;
 
@@ -292,11 +292,10 @@ class ChatNotifier extends Notifier<ChatState> {
           .run(
             config: config,
             apiKey: apiKey.trim(),
-            systemPrompt: AiPrompts.system(
-              now: DateTime.now(),
-              weekday: DateTimeUtils.weekdayLabel(DateTime.now().weekday),
-              timezone: timezone.name,
+            systemPrompt: _buildSystemPrompt(
+              timezoneName: timezone.name,
               categorySummary: categorySummary,
+              contextNote: contextNote,
             ),
             history: history,
             userMessage: content,
@@ -459,6 +458,23 @@ class ChatNotifier extends Notifier<ChatState> {
     }
   }
 
+  String _buildSystemPrompt({
+    required String timezoneName,
+    required String? categorySummary,
+    String? contextNote,
+  }) {
+    final base = AiPrompts.system(
+      now: DateTime.now(),
+      weekday: DateTimeUtils.weekdayLabel(DateTime.now().weekday),
+      timezone: timezoneName,
+      categorySummary: categorySummary,
+    );
+    if (contextNote == null || contextNote.trim().isEmpty) return base;
+    return '$base\n\n当前页面上下文（由本地应用注入，仅包含业务对象 ID）：\n'
+        '${contextNote.trim()}\n'
+        '如需读取对象内容，必须调用本地查询工具；查不到时必须如实说明。';
+  }
+
   Future<String?> _buildCategorySummary() async {
     try {
       final categories = await ref
@@ -551,6 +567,27 @@ class ChatNotifier extends Notifier<ChatState> {
       case AiToolRegistry.prepareCreateNextTask:
       case AiToolRegistry.prepareCompleteAndCreateNext:
         return '正在准备下次待办计划…';
+      case AiToolRegistry.getKnowledgeCategories:
+        return '正在查询知识分类…';
+      case AiToolRegistry.searchKnowledge:
+        return '正在检索知识库…';
+      case AiToolRegistry.getKnowledgeDocument:
+      case AiToolRegistry.getRelatedKnowledge:
+        return '正在读取知识文档…';
+      case AiToolRegistry.getAssetRelatedKnowledge:
+      case AiToolRegistry.getTaskRelatedKnowledge:
+        return '正在查询相关知识…';
+      case AiToolRegistry.prepareCreateKnowledge:
+        return '正在准备新增知识计划…';
+      case AiToolRegistry.prepareUpdateKnowledge:
+        return '正在准备修改知识计划…';
+      case AiToolRegistry.prepareDeleteKnowledge:
+        return '正在准备删除知识计划…';
+      case AiToolRegistry.prepareCreateTaskFromKnowledge:
+        return '正在准备知识转任务计划…';
+      case AiToolRegistry.prepareLinkKnowledgeToAsset:
+      case AiToolRegistry.prepareLinkKnowledgeToTask:
+        return '正在准备知识关联计划…';
       default:
         return AppStrings.queryingTasks;
     }

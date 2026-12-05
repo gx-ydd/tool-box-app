@@ -1,5 +1,116 @@
 # 变更记录
 
+## [3.2.0] - 2026-12-04
+
+版本名称：运维工作台、安全工具箱及知识库。
+
+### 新增
+
+- **导航重构**：底部三 Tab（工作台 / 待办 / 知识库），AI 助手改为全局悬浮入口。
+- **工作台**：运维概览（今日待办、逾期、资产总数、30 天内到期）、常用功能（收藏最多 8 个、
+  可拖动排序、长按管理）、最近使用、按分组的功能宫格、全局功能搜索、恢复默认布局。
+- **功能注册机制**：`FeatureRegistry` 代码注册模块（moduleId / 分组 / 路由 / 敏感标记 /
+  是否需网络 / 是否可收藏），数据库只保存收藏、排序、隐藏与使用次数。
+- **虚拟 MFA**：标准 TOTP（SHA1/256/512、6/8 位、周期可配），扫码/相册/URI/手动录入，
+  分类管理，收藏与排序，共享倒计时，独立解锁会话，空闲/后台自动锁定，
+  独立加密备份与恢复，资产关联。
+- **运维知识库**：15 个一级分类与 50+ 二级分类、最多 5 级、循环引用拦截、
+  删除迁移；8 种文档类型；Markdown 编辑/预览、代码块复制；标签；收藏置顶；
+  最近阅读/编辑；历史版本与恢复；自动保存草稿；附件（相对路径 + SHA256 去重）；
+  资产/任务/执行记录关联；中英文全文检索（FTS5 trigram，自动降级 LIKE）。
+- **AI 知识库能力**：6 个查询工具 + 6 个写入预览工具；知识检索强制
+  `ai_access_enabled = 1`；悬浮窗支持页面上下文（只传业务对象 ID）、
+  停止生成、重试、业务确认卡片、回答「存为知识」。
+- **工具箱**：密码生成（密码学随机、批量、排除易混淆）、哈希（MD5/SHA1/SHA256/SHA512、
+  文本与流式文件）、二维码（生成本机识别、otpauth 引导）、SSL 检测（SAN/域名匹配/信任链/
+  指纹/到期/历史记录/资产联动/更换待办）、DNS（A/AAAA/CNAME/MX/TXT/NS，显示服务端与耗时）、
+  TCP 连通性、HTTP 检测（状态码/响应时间/脱敏响应头/重定向/TLS 校验）、
+  IPv4 子网（含 /31、/32）、JSON、Base64/Base64URL、URL、UUID、时间戳、
+  Cron（五字段、拒绝 Quartz）、JWT、正则。
+- **备份与恢复**：普通业务数据 AES-256-GCM 加密导出（不含 MFA/API Key），
+  合并恢复（跳过重复、单事务、失败回滚）、附件随备份、恢复后重注册通知；
+  MFA 独立加密备份（AAD 绑定文件头，篡改即失败）。
+- **数据库 schema v5**：新增 23 张表、扩展 5 张既有表字段、20+ 索引、
+  内置分类初始化、FTS5 可选索引。
+
+### 变更
+
+- 应用版本 `3.1.5+9` → `3.2.0+10`，数据库版本 `4` → `5`。
+- 待办页标题改为「待办」，全部任务改为工作台入口，AI 助手不再占用底部 Tab。
+- 设置页新增「安全与备份」「工作台与知识库」分组。
+- 依赖新增：`crypto`、`convert`、`pointycastle`、`qr_flutter`、`local_auth`、
+  `file_picker`、`google_mlkit_barcode_scanning`。
+
+### 安全
+
+- MFA 密钥只写平台安全存储，SQLite 仅存引用；验证码/密钥不落库、不进日志。
+- 复制验证码使用敏感剪贴板（定时清理且不覆盖用户后续复制内容）。
+- 敏感页面（MFA、密码、二维码、JWT、AI 配置）隐藏 AI 入口且不注入上下文。
+- 知识文档默认禁止 AI 读取；查询服务在数据层强制过滤。
+- OCR 文本中的 otpauth / secret 在发送 AI 前屏蔽。
+
+### 测试
+
+- 新增 `totp_test`（RFC 6238 全向量）、`encryption_test`、`toolbox_test`、
+  `knowledge_base_test`、`mfa_test`、`backup_test`、`schema_v5_migration_test`。
+- 全量测试从 205 增至 367 个用例，全部通过；`flutter analyze` 无问题。
+
+### 修复
+
+- **返回键导致渲染树撕裂的崩溃**：AI 面板展开时按系统返回键，会直接把承载工作台的
+  Shell 路由弹掉，工作台导航树与悬浮层在同一帧被销毁；此时流式输出或设置持久化仍在
+  通知已失活元素，触发
+  `'package:flutter/src/rendering/object.dart': Failed assertion: _owner != null`
+  与「Tried to build dirty widget in the wrong build scope」。
+  - 面板开合状态改由 `aiPanelOpenProvider` 统一持有，`MainShellPage` 用 `PopScope`
+    在面板展开时拦截返回键，先关闭面板而不是弹路由；切换 Tab 时也会收起面板。
+  - 遮罩与面板改为**常驻组件树** + `Offstage` 控制可见性。Riverpod 只在 `unmount`
+    时关闭订阅，之前「关闭面板即把面板移出树」会让同一帧到达的 token 把已失活元素
+    标记为脏，这是第二条断言（dirty widget in the wrong build scope）的直接来源。
+  - 路由位置改为监听 `routerDelegate` 并只在真正变化时 `setState`，不再在 build 期间
+    向上查找 `GoRouter`；进入敏感页面会立即收起面板，修复「导航到 MFA 页面后 AI 入口
+    仍然显示」的隐患。
+  - 历史会话改用 `showModalBottomSheet` 的返回值，等弹层关闭后再切换会话；
+    全屏跳转延后一帧执行，避免「收缩面板＋压入路由」同帧进行。
+  - `NotificationCoordinator` 在异步恢复完成、通知点击等回调中补 `mounted` 判断，
+    App 退出过程中不再 invalidate / refresh，避免把已失活订阅者标记为脏。
+- **SSL 检测页点击「开始检测」后整页渲染崩溃**：主题给 `FilledButton` / `OutlinedButton`
+  设置了 `minimumSize: Size.fromHeight(...)`，其宽度是 `double.infinity`（用于让按钮在
+  `Column` 中占满整行）。检测中会额外插入「取消」按钮，它是 `Row` 的非 flex 子项，
+  `Row` 给非 flex 子项**无界**横向约束，于是触发
+  `BoxConstraints forces an infinite width` 并连带 `RenderBox was not laid out`。
+  - 新增 `AppTheme.horizontalButtonStyle()`，为横向排列的按钮提供有限宽度；
+    SSL 检测页的「取消」按钮改用它。
+  - 新增 `test/theme_button_layout_test.dart`：锁定「行内按钮必须有有限宽度」
+    与「主题按钮在 `Column` 中仍占满整行」两条约定。
+- **虚拟 MFA 无法完成身份验证（Android）**：`MainActivity` 继承 `FlutterActivity`，
+  而 `local_auth` 的 `BiometricPrompt` 要求宿主是 `FragmentActivity`，
+  点击「验证身份」必然返回
+  `LocalAuthException(code uiUnavailable, The current Activity must be a FragmentActivity.)`。
+  - `MainActivity` 改为继承 `FlutterFragmentActivity`；
+  - `AndroidManifest.xml` 补充 `android.permission.USE_BIOMETRIC`；
+  - `LaunchTheme` / `NormalTheme` 改为 `Theme.AppCompat` 后代（插件要求；`minSdk = 24`，
+    非 AppCompat 主题会在 Android 8 及以下崩溃）；
+  - `BiometricService` 把 `uiUnavailable` / `FragmentActivity` 映射为
+    `unavailable` 并给出可理解的提示，而不是笼统的「身份验证未通过」。
+- **MFA 列表页在销毁后仍访问 `ref`**：`dispose()` 中的
+  `ref.read(mfaLockServiceProvider)` 在 Riverpod 3 会抛
+  `Bad state: Using "ref" when a widget is about to or has been unmounted is unsafe`，
+  异常发生在 `removeListener` 之前，导致监听器泄漏；随后解锁完成通知到已销毁页面，
+  再次抛错。
+  - `MfaLockService` / `TotpService` 在 `initState` 取好并保存为字段，
+    `dispose()`、锁定监听、`Timer` 回调一律不再访问 `ref`；
+  - 增加 `_disposed` 与 `mounted` 双重判断，`_load()` 在 `await` 前先取出服务实例，
+    避免 `ref` 在异步间隙后失效；
+  - `onUnlocked` 回调补 `mounted` 判断，身份验证弹窗期间关闭页面不再报错。
+
+### 已知限制
+
+- 当前环境无法执行 `flutter build apk` / `flutter build ios`，
+  生物识别、安全存储、二维码扫描、通知、截图保护需真机验证。
+- `dart:io` 不暴露 TLS 版本与完整证书链，SSL 检测对应字段显示「未知」。
+- iOS 无法阻止用户主动截图，仅能限制后台预览。
+
 ## [3.1.5] - 2026-12-02
 
 修复「在全部任务详情里删除后，列表里仍然显示该任务」的问题。

@@ -9,14 +9,33 @@ import '../../features/assets/presentation/pages/asset_detail_page.dart';
 import '../../features/assets/presentation/pages/asset_list_page.dart';
 import '../../features/assets/presentation/pages/asset_review_page.dart';
 import '../../features/assets/presentation/pages/asset_scan_page.dart';
+import '../../features/authenticator/presentation/pages/mfa_add_page.dart';
+import '../../features/authenticator/presentation/pages/mfa_backup_page.dart';
+import '../../features/authenticator/presentation/pages/mfa_categories_page.dart';
+import '../../features/authenticator/presentation/pages/mfa_edit_page.dart';
+import '../../features/authenticator/presentation/pages/mfa_list_page.dart';
+import '../../features/backup/presentation/pages/backup_page.dart';
 import '../../features/home/presentation/pages/pending_tasks_page.dart';
+import '../../features/knowledge_base/data/models/knowledge_query.dart';
+import '../../features/knowledge_base/presentation/pages/knowledge_category_manage_page.dart';
+import '../../features/knowledge_base/presentation/pages/knowledge_detail_page.dart';
+import '../../features/knowledge_base/presentation/pages/knowledge_edit_page.dart';
+import '../../features/knowledge_base/presentation/pages/knowledge_home_page.dart';
+import '../../features/knowledge_base/presentation/pages/knowledge_list_page.dart';
+import '../../features/knowledge_base/presentation/pages/knowledge_versions_page.dart';
 import '../../features/settings/presentation/pages/category_edit_page.dart';
 import '../../features/settings/presentation/pages/category_manage_page.dart';
 import '../../features/settings/presentation/pages/notification_health_page.dart';
 import '../../features/settings/presentation/pages/settings_page.dart';
+import '../../features/ssl_checker/presentation/pages/ssl_check_page.dart';
 import '../../features/tasks/presentation/pages/all_tasks_page.dart';
+import '../../features/tasks/presentation/pages/operations_calendar_page.dart';
 import '../../features/tasks/presentation/pages/task_detail_page.dart';
 import '../../features/tasks/presentation/pages/task_edit_page.dart';
+import '../../features/toolbox/presentation/pages/dev_tools_pages.dart';
+import '../../features/toolbox/presentation/pages/network_tools_pages.dart';
+import '../../features/toolbox/presentation/pages/security_tools_pages.dart';
+import '../../features/workspace/presentation/pages/workspace_page.dart';
 import '../presentation/main_shell_page.dart';
 import 'route_path.dart';
 
@@ -31,12 +50,22 @@ class AppRouter {
   static GoRouter create() {
     return GoRouter(
       navigatorKey: rootNavigatorKey,
-      initialLocation: RoutePath.pending,
+      initialLocation: RoutePath.workspace,
       routes: <RouteBase>[
         StatefulShellRoute.indexedStack(
           builder: (context, state, navigationShell) =>
               MainShellPage(navigationShell: navigationShell),
           branches: <StatefulShellBranch>[
+            // Tab 1：工作台
+            StatefulShellBranch(
+              routes: <RouteBase>[
+                GoRoute(
+                  path: RoutePath.workspace,
+                  builder: (context, state) => const WorkspacePage(),
+                ),
+              ],
+            ),
+            // Tab 2：当前待办
             StatefulShellBranch(
               routes: <RouteBase>[
                 GoRoute(
@@ -45,19 +74,12 @@ class AppRouter {
                 ),
               ],
             ),
+            // Tab 3：运维知识库
             StatefulShellBranch(
               routes: <RouteBase>[
                 GoRoute(
-                  path: RoutePath.allTasks,
-                  builder: (context, state) => const AllTasksPage(),
-                ),
-              ],
-            ),
-            StatefulShellBranch(
-              routes: <RouteBase>[
-                GoRoute(
-                  path: RoutePath.assistant,
-                  builder: (context, state) => const AssistantPage(),
+                  path: RoutePath.knowledge,
+                  builder: (context, state) => const KnowledgeHomePage(),
                 ),
               ],
             ),
@@ -85,6 +107,21 @@ class AppRouter {
                   TaskEditPage(taskId: state.pathParameters['id']),
             ),
           ],
+        ),
+        GoRoute(
+          path: RoutePath.allTasks,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const AllTasksPage(),
+        ),
+        GoRoute(
+          path: RoutePath.calendar,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const OperationsCalendarPage(),
+        ),
+        GoRoute(
+          path: RoutePath.assistant,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const AssistantPage(),
         ),
         GoRoute(
           path: RoutePath.settings,
@@ -143,6 +180,171 @@ class AppRouter {
           parentNavigatorKey: rootNavigatorKey,
           builder: (context, state) =>
               CategoryEditPage(categoryId: state.pathParameters['id']),
+        ),
+        GoRoute(
+          path: RoutePath.backup,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const BackupPage(),
+        ),
+        // ---------------------------------------------------- 知识库
+        GoRoute(
+          path: RoutePath.knowledgeList,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) {
+            final params = state.uri.queryParameters;
+            return KnowledgeListPage(
+              categoryId: params['category'],
+              scope: knowledgeScopeFromWire(params['scope']),
+              keyword: params['q'] ?? '',
+            );
+          },
+        ),
+        GoRoute(
+          path: RoutePath.knowledgeSearch,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) =>
+              KnowledgeListPage(keyword: state.uri.queryParameters['q'] ?? ''),
+        ),
+        GoRoute(
+          path: RoutePath.knowledgeNew,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const KnowledgeEditPage(),
+        ),
+        GoRoute(
+          path: RoutePath.knowledgeCategories,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const KnowledgeCategoryManagePage(),
+        ),
+        GoRoute(
+          path: '/knowledge/doc/:id',
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) =>
+              KnowledgeDetailPage(documentId: state.pathParameters['id'] ?? ''),
+          routes: <RouteBase>[
+            GoRoute(
+              path: 'edit',
+              parentNavigatorKey: rootNavigatorKey,
+              builder: (context, state) =>
+                  KnowledgeEditPage(documentId: state.pathParameters['id']),
+            ),
+            GoRoute(
+              path: 'versions',
+              parentNavigatorKey: rootNavigatorKey,
+              builder: (context, state) => KnowledgeVersionsPage(
+                documentId: state.pathParameters['id'] ?? '',
+              ),
+            ),
+          ],
+        ),
+        // ---------------------------------------------------- MFA
+        GoRoute(
+          path: RoutePath.mfa,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const MfaListPage(),
+        ),
+        GoRoute(
+          path: RoutePath.mfaAdd,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const MfaAddPage(),
+        ),
+        GoRoute(
+          path: '/mfa/account/:id',
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) =>
+              MfaEditPage(accountId: state.pathParameters['id'] ?? ''),
+        ),
+        GoRoute(
+          path: RoutePath.mfaCategories,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const MfaCategoriesPage(),
+        ),
+        GoRoute(
+          path: RoutePath.mfaBackup,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const MfaBackupPage(),
+        ),
+        // ---------------------------------------------------- 安全工具
+        GoRoute(
+          path: RoutePath.passwordGenerator,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const PasswordGeneratorPage(),
+        ),
+        GoRoute(
+          path: RoutePath.hashTool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const HashToolPage(),
+        ),
+        GoRoute(
+          path: RoutePath.qrTool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const QrToolPage(),
+        ),
+        // ---------------------------------------------------- 网络工具
+        GoRoute(
+          path: RoutePath.sslTool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const SslCheckPage(),
+        ),
+        GoRoute(
+          path: RoutePath.dnsTool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const DnsToolPage(),
+        ),
+        GoRoute(
+          path: RoutePath.tcpTool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const TcpProbePage(),
+        ),
+        GoRoute(
+          path: RoutePath.httpTool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const HttpProbePage(),
+        ),
+        GoRoute(
+          path: RoutePath.subnetTool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const SubnetToolPage(),
+        ),
+        // ---------------------------------------------------- 开发工具
+        GoRoute(
+          path: RoutePath.jsonTool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const JsonToolPage(),
+        ),
+        GoRoute(
+          path: RoutePath.base64Tool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const Base64ToolPage(),
+        ),
+        GoRoute(
+          path: RoutePath.urlTool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const UrlToolPage(),
+        ),
+        GoRoute(
+          path: RoutePath.uuidTool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const UuidToolPage(),
+        ),
+        GoRoute(
+          path: RoutePath.timestampTool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const TimestampToolPage(),
+        ),
+        GoRoute(
+          path: RoutePath.cronTool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const CronToolPage(),
+        ),
+        GoRoute(
+          path: RoutePath.jwtTool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const JwtToolPage(),
+        ),
+        GoRoute(
+          path: RoutePath.regexTool,
+          parentNavigatorKey: rootNavigatorKey,
+          builder: (context, state) => const RegexToolPage(),
         ),
       ],
       errorBuilder: (context, state) => Scaffold(

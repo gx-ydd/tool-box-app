@@ -18,6 +18,9 @@ import '../../../tasks/domain/services/reminder_scheduler.dart';
 import '../../../tasks/domain/services/task_category_service.dart';
 import '../../../tasks/domain/services/task_change_notifier.dart';
 import '../../../tasks/domain/services/task_generation_service.dart';
+import '../../../knowledge_base/data/dao/knowledge_relation_dao.dart';
+import '../../../knowledge_base/data/models/knowledge_document.dart';
+import '../../../knowledge_base/domain/services/knowledge_document_service.dart';
 import '../../../tasks/domain/services/task_service.dart';
 import '../../data/models/ai_task_operation.dart';
 
@@ -38,6 +41,8 @@ class AiOperationExecutor {
     required ReminderScheduler reminderScheduler,
     required TaskChangeNotifier changeNotifier,
     required TimezoneService timezoneService,
+    required KnowledgeDocumentService knowledgeDocumentService,
+    required KnowledgeRelationDao knowledgeRelationDao,
   }) : _database = database,
        _taskService = taskService,
        _generationService = generationService,
@@ -48,7 +53,9 @@ class AiOperationExecutor {
        _logDao = logDao,
        _reminderScheduler = reminderScheduler,
        _changeNotifier = changeNotifier,
-       _timezoneService = timezoneService;
+       _timezoneService = timezoneService,
+       _knowledgeDocumentService = knowledgeDocumentService,
+       _knowledgeRelationDao = knowledgeRelationDao;
 
   final AppDatabase _database;
   final TaskService _taskService;
@@ -61,6 +68,8 @@ class AiOperationExecutor {
   final ReminderScheduler _reminderScheduler;
   final TaskChangeNotifier _changeNotifier;
   final TimezoneService _timezoneService;
+  final KnowledgeDocumentService _knowledgeDocumentService;
+  final KnowledgeRelationDao _knowledgeRelationDao;
 
   /// 执行计划，返回结果摘要；失败抛出 [AppException] 由调用方记录。
   Future<Map<String, dynamic>> execute(AiTaskOperation operation) async {
@@ -83,6 +92,18 @@ class AiOperationExecutor {
         return _executeBatchCreate(operation.requestPayload);
       case AiOperationType.batchDeleteTasks:
         return _executeBatchDelete(operation.requestPayload);
+      case AiOperationType.createKnowledge:
+        return _executeCreateKnowledge(operation.requestPayload);
+      case AiOperationType.updateKnowledge:
+        return _executeUpdateKnowledge(operation.requestPayload);
+      case AiOperationType.deleteKnowledge:
+        return _executeDeleteKnowledge(operation.requestPayload);
+      case AiOperationType.createTaskFromKnowledge:
+        return _executeTaskFromKnowledge(operation.requestPayload);
+      case AiOperationType.linkKnowledgeToAsset:
+        return _executeLinkKnowledgeToAsset(operation.requestPayload);
+      case AiOperationType.linkKnowledgeToTask:
+        return _executeLinkKnowledgeToTask(operation.requestPayload);
     }
   }
 
@@ -488,6 +509,173 @@ class AiOperationExecutor {
         '任务数据已发生变化，请重新查询后再确认操作',
       );
     }
+  }
+
+  // ------------------------------------------------------------ 知识库
+
+  Future<Map<String, dynamic>> _executeCreateKnowledge(
+    Map<String, dynamic> payload,
+  ) async {
+    final preview =
+        (payload['preview'] as Map?)?.cast<String, dynamic>() ?? payload;
+    final document = await _knowledgeDocumentService.create(
+      KnowledgeDocumentInput(
+        title: (preview['title'] as String?) ?? '',
+        categoryId:
+            (preview['category_id'] as String?) ??
+            (payload['category_id'] as String?) ??
+            'other',
+        summary: preview['summary'] as String?,
+        content: (preview['content'] as String?) ?? '',
+        documentType: KnowledgeDocumentType.fromWire(
+          preview['document_type'] as String? ??
+              payload['document_type'] as String?,
+        ),
+        codeLanguage: preview['code_language'] as String?,
+        tagNames:
+            (preview['tags'] as List?)
+                ?.map((item) => '$item')
+                .toList(growable: false) ??
+            const <String>[],
+        aiAccessEnabled: preview['ai_access_enabled'] == true,
+        sourceType: KnowledgeSourceType.aiGenerated,
+      ),
+    );
+    return <String, dynamic>{
+      'document_id': document.id,
+      'title': document.title,
+      'revision': document.revision,
+      'message': '知识文档已创建',
+    };
+  }
+
+  Future<Map<String, dynamic>> _executeUpdateKnowledge(
+    Map<String, dynamic> payload,
+  ) async {
+    final documentId = (payload['document_id'] as String?) ?? '';
+    final document = await _knowledgeDocumentService.findById(documentId);
+    if (document == null) {
+      throw const AppException(AppErrorType.validation, '目标文档不存在或已删除');
+    }
+    final baseRevision = _intOf(payload['base_revision']);
+    if (baseRevision != null && baseRevision != document.revision) {
+      throw const AppException(AppErrorType.validation, '文档已被修改，请重新读取后再确认修改');
+    }
+    final preview =
+        (payload['preview'] as Map?)?.cast<String, dynamic>() ?? payload;
+    final updated = await _knowledgeDocumentService.update(
+      document: document,
+      baseRevision: document.revision,
+      input: KnowledgeDocumentInput(
+        title: (preview['title'] as String?) ?? document.title,
+        categoryId: (preview['category_id'] as String?) ?? document.categoryId,
+        summary: preview['summary'] as String?,
+        content: (preview['content'] as String?) ?? document.content,
+        documentType: document.documentType,
+        codeLanguage: document.codeLanguage,
+        metadata: document.metadata,
+        tagNames:
+            (preview['tags'] as List?)
+                ?.map((item) => '$item')
+                .toList(growable: false) ??
+            const <String>[],
+        isFavorite: document.isFavorite,
+        isPinned: document.isPinned,
+        aiAccessEnabled: document.aiAccessEnabled,
+        sourceType: KnowledgeSourceType.aiGenerated,
+        changeSummary: 'AI 修改',
+      ),
+    );
+    return <String, dynamic>{
+      'document_id': updated.id,
+      'title': updated.title,
+      'revision': updated.revision,
+      'message': '知识文档已更新，并生成新的历史版本',
+    };
+  }
+
+  Future<Map<String, dynamic>> _executeDeleteKnowledge(
+    Map<String, dynamic> payload,
+  ) async {
+    final documentId = (payload['document_id'] as String?) ?? '';
+    final document = await _knowledgeDocumentService.findById(documentId);
+    if (document == null) {
+      throw const AppException(AppErrorType.validation, '目标文档不存在或已删除');
+    }
+    await _knowledgeDocumentService.delete(document.id);
+    return <String, dynamic>{
+      'document_id': document.id,
+      'title': document.title,
+      'message': '知识文档已删除（软删除，历史版本保留）',
+    };
+  }
+
+  Future<Map<String, dynamic>> _executeTaskFromKnowledge(
+    Map<String, dynamic> payload,
+  ) async {
+    final documentId = (payload['document_id'] as String?) ?? '';
+    final document = await _knowledgeDocumentService.findById(documentId);
+    if (document == null) {
+      throw const AppException(AppErrorType.validation, '来源文档不存在或已删除');
+    }
+    final definition = await _taskService.createTask(
+      title: (payload['title'] as String?) ?? '执行：${document.title}',
+      description: payload['description'] as String?,
+      reminderAt: _parseTime(payload['reminder_at']),
+      repeatType: RepeatType.none,
+      categoryId: (payload['category_id'] as String?) ?? TaskCategory.otherId,
+    );
+    await _knowledgeRelationDao.upsertTask(
+      documentId: document.id,
+      taskId: definition.id,
+      relationType: 'runbook',
+    );
+    _changeNotifier.notify(TaskChangeType.taskCreated);
+    return <String, dynamic>{
+      'task_id': definition.id,
+      'title': definition.title,
+      'document_id': document.id,
+      'reminder_text': DateTimeUtils.formatDateTime(
+        definition.initialReminderAt,
+      ),
+      'message': '已从知识文档创建运维任务',
+    };
+  }
+
+  Future<Map<String, dynamic>> _executeLinkKnowledgeToAsset(
+    Map<String, dynamic> payload,
+  ) async {
+    final documentId = (payload['document_id'] as String?) ?? '';
+    final assetId = (payload['asset_id'] as String?) ?? '';
+    await _knowledgeRelationDao.upsertAsset(
+      documentId: documentId,
+      assetId: assetId,
+      relationType: (payload['relation_type'] as String?) ?? 'reference',
+      description: payload['description'] as String?,
+    );
+    return <String, dynamic>{
+      'document_id': documentId,
+      'asset_id': assetId,
+      'message': '已建立知识与资产关联',
+    };
+  }
+
+  Future<Map<String, dynamic>> _executeLinkKnowledgeToTask(
+    Map<String, dynamic> payload,
+  ) async {
+    final documentId = (payload['document_id'] as String?) ?? '';
+    final taskId = (payload['task_id'] as String?) ?? '';
+    await _knowledgeRelationDao.upsertTask(
+      documentId: documentId,
+      taskId: taskId,
+      relationType: (payload['relation_type'] as String?) ?? 'reference',
+      description: payload['description'] as String?,
+    );
+    return <String, dynamic>{
+      'document_id': documentId,
+      'task_id': taskId,
+      'message': '已建立知识与任务关联',
+    };
   }
 
   DateTime _parseTime(Object? raw) {

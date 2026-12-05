@@ -204,3 +204,34 @@ AssetTaskLinkService → TaskService → 续费提醒任务 + asset_task_links
 3. 在 `AiToolRegistry` 增加 schema 与 `execute` 分支；
 4. 在 `ChatNotifier._toolLabel` 增加中文状态文案；
 5. 在 `test/ai_assistant_test.dart` 覆盖参数解析、计划生成与执行。
+
+---
+
+## V3.2.0 新增模块
+
+```text
+lib/
+├── app/
+│   ├── shell/ai_floating_overlay.dart      # 全局 AI 悬浮入口 + 半屏面板
+│   └── router/app_router.dart              # 三 Tab + 全部新页面路由
+├── core/
+│   ├── database/schema_v5.dart             # v5 DDL / 字段扩展 / 内置数据 / FTS5
+│   ├── registry/                           # FeatureRegistry / FeatureDescriptor
+│   ├── security/                           # 加密、剪贴板、生物识别、敏感数据守卫
+│   └── services/app_settings_service.dart  # 新增配置项（工作台/知识库/MFA/网络/备份）
+├── features/
+│   ├── workspace/                          # 工作台页面、收藏/最近使用、ToolPreferenceService
+│   ├── authenticator/                      # MFA（TOTP、URI 解析、密钥存储、锁定、备份）
+│   ├── knowledge_base/                     # 知识库（分类/文档/标签/版本/草稿/附件/检索）
+│   ├── toolbox/                            # 安全/网络/开发工具（纯 Dart 域逻辑 + 页面）
+│   ├── ssl_checker/                        # SSL 检测、DER 解析、检测记录与资产联动
+│   └── backup/                             # 普通业务数据加密备份与合并恢复
+```
+
+分层约定：
+
+- 页面只依赖 Provider，业务逻辑在 `domain/services`，数据访问在 `data/dao`；
+- 纯算法（TOTP、Cron、子网、哈希、加密）不依赖 Flutter，可直接单元测试；
+- 新增工具只需在 `FeatureRegistry` 声明，工作台自动出现，无需改页面；
+- MFA 密钥与 AI 隔离由服务层保证（`MfaSecretStore` 校验解锁会话；
+  `SensitiveDataGuard` 控制入口与脱敏）。

@@ -1,6 +1,6 @@
 # 数据库设计
 
-数据库文件：应用文档目录下 `zodiac_ops.db`，当前版本 `4`。
+数据库文件：应用文档目录下 `zodiac_ops.db`，当前版本 `5`（V3.2.0）。
 
 - 引擎：SQLite（`sqflite`）
 - 外键：`PRAGMA foreign_keys = ON`（在 `onConfigure` 中开启）
@@ -347,3 +347,250 @@ LIMIT :limit OFFSET :offset;
 - 降级：`onDatabaseDowngradeDelete`（开发期策略，正式环境应改为显式迁移）。
 
 新增版本步骤：递增版本号 → 在 `_migrations` 中追加脚本 → 更新本文档与 `CHANGELOG.md`。
+
+---
+
+# 附录：V3.2.0（schema v5）新增结构
+
+> 迁移脚本：`lib/core/database/schema_v5.dart`，由 `AppDatabase._migrateToV5` 调用。
+> 全部 DDL 使用 `IF NOT EXISTS`，字段扩展前用 `PRAGMA table_info` 检查，重复执行安全。
+> 新增列全部可空或带默认值，历史数据语义保持不变。
+
+## A. MFA 相关表
+
+### A.1 mfa_categories（MFA 分类）
+
+| 字段 | 类型 | NULL | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| id | TEXT | 否 | — | 主键，稳定业务标识（如 `mfa_cloud`） |
+| name | TEXT | 否 | — | 分类名称 |
+| normalized_name | TEXT | 否 | — | 规范化名称，UNIQUE |
+| description | TEXT | 是 | NULL | 说明 |
+| icon_key | TEXT | 是 | NULL | 图标标识 |
+| color | TEXT | 是 | NULL | 颜色 |
+| sort_order | INTEGER | 否 | 0 | 同级排序 |
+| is_system | INTEGER | 否 | 0 | CHECK (0,1) |
+| is_enabled | INTEGER | 否 | 1 | CHECK (0,1)；`mfa_other` 不允许停用 |
+| created_at / updated_at | INTEGER | 否 | — | UTC 毫秒 |
+
+索引：`idx_mfa_categories_sort(is_enabled, sort_order)`。
+
+### A.2 mfa_accounts（MFA 账号元数据）
+
+| 字段 | 类型 | NULL | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| id | TEXT | 否 | — | 主键 |
+| category_id | TEXT | 否 | — | FK → mfa_categories(id) ON DELETE RESTRICT |
+| issuer | TEXT | 否 | '' | 发行方 |
+| account_name | TEXT | 否 | — | CHECK(length>0) |
+| display_name | TEXT | 否 | — | 显示名称 |
+| secret_ref | TEXT | 否 | — | UNIQUE，安全存储引用 `mfa.secret.v1.{id}` |
+| otp_type | TEXT | 否 | 'totp' | CHECK 仅 totp |
+| algorithm | TEXT | 否 | 'SHA1' | CHECK SHA1/SHA256/SHA512 |
+| digits | INTEGER | 否 | 6 | CHECK 6 或 8 |
+| period_seconds | INTEGER | 否 | 30 | CHECK 10~600 |
+| icon_key / color | TEXT | 是 | NULL | 展示属性 |
+| notes | TEXT | 是 | NULL | 非敏感备注 |
+| is_favorite | INTEGER | 否 | 0 | CHECK (0,1) |
+| sort_order | INTEGER | 否 | 0 | 排序 |
+| source_type | TEXT | 否 | 'manual' | manual/camera_qr/gallery_qr/uri_import/encrypted_backup |
+| storage_status | TEXT | 否 | 'pending' | pending/active/missing/deleting/error |
+| last_used_at | INTEGER | 是 | NULL | 最近使用时间 |
+| created_at / updated_at | INTEGER | 否 | — | UTC 毫秒 |
+
+索引：`idx_mfa_accounts_category`、`idx_mfa_accounts_favorite`、
+`idx_mfa_accounts_issuer`、`idx_mfa_accounts_last_used`。
+
+**禁止字段**：`secret`、`secret_key`、`otp_code`、`raw_otpauth_uri`、`qr_content`。
+**不设置** `issuer + account_name` 唯一约束（同一服务允许多个合法密钥）。
+
+### A.3 asset_mfa_relations（资产 ↔ MFA）
+
+| 字段 | 类型 | NULL | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| id | TEXT | 否 | — | 主键 |
+| asset_id | TEXT | 否 | — | FK → assets(id) ON DELETE CASCADE |
+| mfa_account_id | TEXT | 否 | — | FK → mfa_accounts(id) ON DELETE CASCADE |
+| relation_type | TEXT | 否 | 'login' | login/administrator/cloud_account/maintenance/other |
+| description | TEXT | 是 | NULL | 非敏感说明 |
+| created_at / updated_at | INTEGER | 否 | — | UTC 毫秒 |
+
+唯一约束 `UNIQUE(asset_id, mfa_account_id)`；索引 `idx_asset_mfa_asset`、`idx_asset_mfa_account`。
+
+## B. 知识库相关表
+
+### B.1 knowledge_categories（多级分类，邻接表）
+
+| 字段 | 类型 | NULL | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| id | TEXT | 否 | — | 主键 |
+| parent_id | TEXT | 是 | NULL | FK → 自身 ON DELETE RESTRICT；CHECK(parent_id <> id) |
+| name | TEXT | 否 | — | 名称 |
+| normalized_name | TEXT | 否 | — | 规范化名称 |
+| description / icon_key / color | TEXT | 是 | NULL | 展示属性 |
+| sort_order | INTEGER | 否 | 0 | 同级排序 |
+| is_system / is_enabled | INTEGER | 否 | 0 / 1 | CHECK (0,1) |
+| created_at / updated_at | INTEGER | 否 | — | UTC 毫秒 |
+
+索引：
+- `idx_knowledge_categories_parent_name(parent_id, normalized_name) WHERE parent_id IS NOT NULL`（UNIQUE）
+- `idx_knowledge_categories_root_name(normalized_name) WHERE parent_id IS NULL`（UNIQUE，
+  规避 SQLite 对 NULL 的唯一性语义）
+- `idx_knowledge_categories_parent(parent_id, sort_order)`
+- `idx_knowledge_categories_enabled(is_enabled)`
+
+### B.2 knowledge_documents（文档主表）
+
+| 字段 | 类型 | NULL | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| id | TEXT | 否 | — | 主键 |
+| category_id | TEXT | 否 | — | FK → knowledge_categories(id) ON DELETE RESTRICT |
+| title | TEXT | 否 | — | CHECK(length>0) |
+| summary | TEXT | 是 | NULL | 摘要 |
+| content | TEXT | 否 | '' | Markdown 正文 |
+| document_type | TEXT | 否 | 'note' | note/command/script/runbook/incident/tutorial/reference/checklist |
+| content_format | TEXT | 否 | 'markdown' | 内容格式 |
+| code_language | TEXT | 是 | NULL | 主要代码语言 |
+| metadata_json | TEXT | 否 | '{}' | 结构化字段 |
+| source_type | TEXT | 否 | 'manual' | manual/ai_generated/ai_message/markdown_import/text_import/restored_backup |
+| source_session_id / source_message_id / source_url | TEXT | 是 | NULL | 来源 |
+| revision | INTEGER | 否 | 1 | CHECK(revision>0)，与最新版本号一致 |
+| content_hash | TEXT | 是 | NULL | 标题+正文 SHA256 |
+| is_favorite / is_pinned | INTEGER | 否 | 0 | CHECK (0,1) |
+| ai_access_enabled | INTEGER | 否 | 0 | CHECK (0,1)，默认禁止 AI 读取 |
+| is_archived | INTEGER | 否 | 0 | CHECK (0,1) |
+| sort_order | INTEGER | 否 | 0 | 自定义排序 |
+| view_count | INTEGER | 否 | 0 | CHECK(>=0) |
+| last_viewed_at | INTEGER | 是 | NULL | 最近阅读（不改 updated_at） |
+| created_at / updated_at | INTEGER | 否 | — | UTC 毫秒 |
+| deleted_at | INTEGER | 是 | NULL | 软删除 |
+
+索引：`idx_knowledge_documents_category`、`_type`、`_favorite`、`_pinned`、
+`_viewed`、`_updated`、`_ai`（详见 schema_v5.dart）。
+
+### B.3 knowledge_tags / knowledge_document_tags
+
+- `knowledge_tags(id PK, name, normalized_name UNIQUE, color, description, created_at, updated_at)`
+- `knowledge_document_tags(document_id, tag_id, created_at)`，联合主键，
+  双向外键 CASCADE，索引 `idx_knowledge_document_tags_tag(tag_id)`。
+
+### B.4 knowledge_document_versions（历史版本）
+
+| 字段 | 类型 | NULL | 默认 |
+| --- | --- | --- | --- |
+| id | TEXT | 否 | — |
+| document_id | TEXT | 否 | — | FK → knowledge_documents(id) ON DELETE CASCADE |
+| version_number | INTEGER | 否 | — | UNIQUE(document_id, version_number) |
+| title_snapshot / content_snapshot | TEXT | 否 | — |
+| summary_snapshot | TEXT | 是 | NULL |
+| document_type_snapshot / content_format_snapshot | TEXT | 否 | — |
+| code_language_snapshot | TEXT | 是 | NULL |
+| category_id_snapshot / category_name_snapshot | TEXT | 是 | NULL |
+| tags_snapshot_json | TEXT | 否 | '[]' |
+| metadata_snapshot_json | TEXT | 否 | '{}' |
+| attachments_snapshot_json | TEXT | 否 | '[]' |
+| content_hash | TEXT | 是 | NULL |
+| change_summary | TEXT | 是 | NULL |
+| source_type | TEXT | 否 | 'manual' | CHECK manual/ai_update/restore/import |
+| restored_from_version_id | TEXT | 是 | NULL |
+| created_at | INTEGER | 否 | — |
+
+索引：`idx_knowledge_versions_document(document_id, version_number)`。
+
+### B.5 knowledge_drafts（编辑草稿）
+
+字段：`id`、`document_id`（FK CASCADE）、`base_revision`、`category_id`、`title`、
+`summary`、`content`、`document_type`、`metadata_json`、`tags_json`、
+`attachments_json`、`created_at`、`updated_at`。
+
+约束：`idx_knowledge_drafts_document(document_id) WHERE document_id IS NOT NULL`（UNIQUE，
+同一正式文档只保留一条草稿）；索引 `idx_knowledge_drafts_updated(updated_at)`。
+
+### B.6 knowledge_files（附件文件）
+
+字段：`id`、`storage_path`（UNIQUE，相对沙盒路径）、`original_name`、
+`mime_type`、`extension`、`file_size_bytes`（CHECK>=0）、`sha256`、
+`is_sensitive`、`storage_status`（pending/available/missing/deleting/error）、
+`created_at`、`updated_at`。
+
+索引：`idx_knowledge_files_hash(sha256, file_size_bytes)`、`idx_knowledge_files_status`。
+
+### B.7 附件与版本附件关联
+
+- `knowledge_document_attachments(id PK, document_id, file_id, display_name,
+  sort_order, created_at)`，`UNIQUE(document_id, file_id)`，
+  文档 CASCADE / 文件 RESTRICT。
+- `knowledge_version_attachments(version_id, file_id, sort_order, created_at)`，
+  联合主键，版本 CASCADE / 文件 RESTRICT。
+
+### B.8 知识与资产/任务/实例关联
+
+| 表 | 关键字段 | 唯一约束 | 外键 |
+| --- | --- | --- | --- |
+| knowledge_asset_relations | id, document_id, asset_id, relation_type, description, created_at, updated_at | UNIQUE(document_id, asset_id) | 双 CASCADE |
+| knowledge_task_relations | id, document_id, task_id, relation_type, description, created_at | UNIQUE(document_id, task_id) | 双 CASCADE |
+| knowledge_task_instance_relations | id, document_id, task_instance_id, relation_type, description, created_at | UNIQUE(document_id, task_instance_id) | 双 CASCADE |
+
+`relation_type` 取值：reference / maintenance / deployment / incident / runbook / other
+（任务侧另有 runbook / incident / follow_up / other）。
+
+### B.9 knowledge_document_links（文档互链）
+
+`id`、`source_document_id`、`target_document_id`、`relation_type`
+（related/reference/prerequisite/follow_up）、`created_at`；
+`CHECK(source <> target)`、`UNIQUE(source, target, relation_type)`、双向 CASCADE。
+
+### B.10 knowledge_search_fts（FTS5 虚拟表，可选）
+
+仅当 SQLite 支持 FTS5 时创建：
+
+```sql
+CREATE VIRTUAL TABLE knowledge_search_fts USING fts5(
+  document_id UNINDEXED, title, summary, content, tags_text,
+  tokenize='trigram'   -- 不支持时退化为 unicode61
+);
+```
+
+属于可重建索引，不是业务事实来源；业务检索始终回主表做权限过滤。
+
+## C. 工具与检测/备份表
+
+| 表 | 字段 | 约束/索引 |
+| --- | --- | --- |
+| tool_favorites | module_id PK, sort_order, created_at, updated_at | `idx_tool_favorites_sort` |
+| tool_usage_stats | module_id PK, usage_count(>=0), first_used_at, last_used_at | `idx_tool_usage_recent` |
+| tool_module_preferences | module_id PK, is_hidden, sort_order, updated_at | — |
+| ssl_check_records | id, asset_id(FK SET NULL), hostname, port(CHECK 1~65535), resolved_ip, subject, common_name, issuer, serial_number, fingerprint_sha256, san_json, valid_from, valid_until, hostname_match, chain_trusted, tls_version, certificate_chain_json, check_status, validity_status, elapsed_ms(>=0), error_code, error_message, checked_at | `idx_ssl_records_asset/host/fingerprint` |
+| network_check_records | id, asset_id(FK SET NULL), tool_type(dns/tcp/http), target, port, request_method, query_type, result_summary_json, status, http_status_code, elapsed_ms, error_code, error_message, checked_at | `idx_network_records_type/asset` |
+| backup_records | id, operation_type(export/restore), backup_type(business_data/knowledge/mfa_encrypted), backup_format_version, database_schema_version, app_version, file_name, file_size_bytes, file_sha256, is_encrypted, item_count_json, status(pending/processing/success/failed/cancelled), error_message, started_at, completed_at | `idx_backup_records_type/status` |
+| asset_renewal_records | id, asset_id(FK RESTRICT), task_instance_id(FK SET NULL), previous_expires_at, new_expires_at, amount_minor, currency_code, renewed_at, source_type, notes, created_at, updated_at | `idx_asset_renewal_asset/date` |
+
+## D. 既有表字段扩展（v5）
+
+| 表 | 新增字段 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| assets | purchase_price_minor, renewal_price_minor, currency_code, billing_cycle_unit, billing_cycle_value, auto_renew_enabled, last_renewed_at, last_checked_at, health_status, expiry_source, expiry_verified_at | health_status='unknown'，其余 NULL | 金额使用最小货币单位整数，未知用 NULL 而非 0 |
+| tasks | source_type, priority, asset_id | 'manual', 'normal', NULL | 历史任务统一回填 manual |
+| chat_sessions | session_type, context_type, context_id, is_pinned, is_archived, last_message_at | 'general', NULL, NULL, 0, 0, NULL | 迁移时用最后消息时间回填 |
+| chat_messages | message_type, metadata_json, input_tokens, output_tokens, finish_reason, error_code | 'text'，其余 NULL | Token 仅记录服务端真实 usage |
+| ai_task_operations | target_type, target_id, base_revision, context_json | 'task'，其余 NULL | 支持知识文档等新目标类型 |
+
+新增索引：`idx_tasks_asset`、`idx_tasks_source_type`、`idx_assets_health`。
+
+## E. 迁移与兼容
+
+1. `_migrateToV5` 顺序：建新表 → 扩展既有表字段（跳过缺失表/列）→ 建索引 → 写入内置分类
+   → 回填历史默认值 → 尝试创建 FTS5。
+2. 整个迁移在 sqflite 提供的升级事务内执行，失败自动回滚。
+3. 历史数据不变：任务 ID、资产 ID、状态、提醒时间、周期规则、OCR 批次、聊天记录、
+   AI 配置、用户任务分类全部保留。
+4. 通知同步在迁移后依然幂等（`recoverOnStartup` 重新对账）。
+5. 测试：`test/schema_v5_migration_test.dart` 用 v4 结构建库 → 升级 → 校验表/字段/内置数据；
+   `test/database_migration_test.dart`、`test/asset_migration_test.dart` 覆盖 v1/v2 升级路径。
+
+## F. 已知取舍
+
+- `task_categories`、`tasks` 之间没有物理外键（历史 `ALTER TABLE` 限制），
+  由 `TaskCategoryService` 在写入前校验。
+- `knowledge_categories` 的深度限制由业务层保证（SQLite 无法声明递归约束）。
+- FTS5 不可用时自动降级为参数化 LIKE，中文按子串匹配。

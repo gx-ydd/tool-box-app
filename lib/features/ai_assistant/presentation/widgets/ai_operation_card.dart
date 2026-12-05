@@ -226,6 +226,55 @@ class AiOperationCard extends StatelessWidget {
         if (items.length > 5) add('…', '另有 ${items.length - 5} 条');
       }
       add('删除范围', _deleteModeLabel(payload['mode']));
+    } else if (type == AiOperationType.createKnowledge) {
+      final preview = _mapOf(payload['preview']);
+      add('文档标题', preview['title']);
+      add('分类', preview['category'] ?? preview['category_id']);
+      add('文档类型', preview['type']);
+      add('标签', _joinList(preview['tags']));
+      add('AI 读取', preview['ai_access_enabled'] == true ? '允许' : '不允许');
+      add('正文摘要', _excerpt(preview['content']));
+    } else if (type == AiOperationType.updateKnowledge) {
+      final preview = _mapOf(payload['preview']);
+      final currentTitle = payload['current_title'];
+      add(
+        '文档标题',
+        currentTitle != null && currentTitle != preview['title']
+            ? '$currentTitle → ${preview['title']}'
+            : preview['title'],
+      );
+      add('分类', payload['category_name'] ?? preview['category_id']);
+      add('新摘要', preview['summary']);
+      add('标签', _joinList(preview['tags']));
+      add('正文预览', _excerpt(preview['content']));
+      add(
+        '基准版本',
+        payload['base_revision'] == null
+            ? null
+            : 'v${payload['base_revision']}',
+      );
+    } else if (type == AiOperationType.deleteKnowledge) {
+      add('文档标题', payload['title']);
+      add(
+        '当前版本',
+        payload['revision'] == null ? null : 'v${payload['revision']}',
+      );
+      add('删除方式', '软删除（历史版本保留）');
+    } else if (type == AiOperationType.createTaskFromKnowledge) {
+      add('来源文档', payload['document_title']);
+      add('任务标题', payload['title']);
+      add('提醒时间', payload['reminder_text']);
+      add('任务描述', payload['description']);
+    } else if (type == AiOperationType.linkKnowledgeToAsset) {
+      add('知识文档', payload['document_title']);
+      add('关联资产', payload['asset_id']);
+      add('关联类型', _relationLabel(payload['relation_type']));
+      add('说明', payload['description']);
+    } else if (type == AiOperationType.linkKnowledgeToTask) {
+      add('知识文档', payload['document_title']);
+      add('关联任务', payload['task_title'] ?? payload['task_id']);
+      add('关联类型', _relationLabel(payload['relation_type']));
+      add('说明', payload['description']);
     }
 
     return <Widget>[
@@ -272,6 +321,52 @@ class AiOperationCard extends StatelessWidget {
         return '删除任务定义并保留历史';
       default:
         return '取消本次任务';
+    }
+  }
+
+  static Map<String, dynamic> _mapOf(Object? value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map) return value.cast<String, dynamic>();
+    return const <String, dynamic>{};
+  }
+
+  static String? _joinList(Object? value) {
+    if (value is List) {
+      final items = value
+          .map((item) => '$item'.trim())
+          .where((item) => item.isNotEmpty)
+          .toList(growable: false);
+      return items.isEmpty ? null : items.join('、');
+    }
+    final text = value?.toString().trim();
+    return (text == null || text.isEmpty) ? null : text;
+  }
+
+  /// 正文只展示片段，避免确认卡片变成一整篇文档。
+  static String? _excerpt(Object? value, {int maxLength = 120}) {
+    final text = value?.toString().trim();
+    if (text == null || text.isEmpty) return null;
+    final singleLine = text.replaceAll(RegExp(r'\s+'), ' ');
+    if (singleLine.length <= maxLength) return singleLine;
+    return '${singleLine.substring(0, maxLength)}…';
+  }
+
+  static String _relationLabel(Object? value) {
+    switch (value) {
+      case 'maintenance':
+        return '维护手册';
+      case 'deployment':
+        return '部署记录';
+      case 'incident':
+        return '故障处理';
+      case 'runbook':
+        return '操作手册';
+      case 'follow_up':
+        return '后续跟进';
+      case 'other':
+        return '其他';
+      default:
+        return '参考引用';
     }
   }
 }

@@ -23,8 +23,13 @@ class AppStrings {
   static const String loadFailed = '加载失败，请稍后重试';
   static const String operationFailed = '操作失败，请稍后重试';
 
-  // 底部导航
-  static const String tabPending = '待处理';
+  // 底部导航（V3.2.0：工作台 / 待办 / 知识库）
+  static const String tabWorkspace = '工作台';
+  static const String tabTodo = '待办';
+  static const String tabKnowledge = '知识库';
+
+  /// 兼容历史引用。
+  static const String tabPending = '待办';
   static const String tabAll = '全部任务';
   static const String tabAssistant = 'AI 助手';
 

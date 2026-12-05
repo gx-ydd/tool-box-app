@@ -3,13 +3,13 @@ class AppConstants {
   const AppConstants._();
 
   static const String appName = '运维任务';
-  static const String appVersion = '3.1.5';
+  static const String appVersion = '3.2.0';
 
   /// 本地数据库文件名。
   static const String databaseName = 'zodiac_ops.db';
 
   /// 数据库版本号。新增迁移脚本时必须同步递增。
-  static const int databaseVersion = 4;
+  static const int databaseVersion = 5;
 
   /// 列表分页大小。
   static const int pageSize = 20;
@@ -64,4 +64,97 @@ class AppConstants {
 
   /// 全局统一的动画时长。
   static const Duration animationDuration = Duration(milliseconds: 200);
+
+  // ------------------------------------------------------------ V3.2.0
+
+  /// 应用版本名称，用于「关于」与备份文件头。
+  static const String appVersionName = 'V3.2.0 运维工作台、安全工具箱及知识库';
+
+  /// 知识分类最大层级（UI 与业务层共同限制）。
+  static const int maxKnowledgeCategoryDepth = 5;
+
+  /// 知识库分页大小。
+  static const int knowledgePageSize = 20;
+
+  /// 知识文档标题最大长度。
+  static const int maxKnowledgeTitleLength = 120;
+
+  /// 知识文档摘要最大长度。
+  static const int maxKnowledgeSummaryLength = 500;
+
+  /// 知识文档正文最大长度（字符）。
+  static const int maxKnowledgeContentLength = 200000;
+
+  /// 知识标签数量上限。
+  static const int maxKnowledgeTags = 20;
+
+  /// 知识附件单文件默认上限（20MB）。
+  static const int maxKnowledgeAttachmentBytes = 20 * 1024 * 1024;
+
+  /// 知识历史版本默认保留数量。
+  static const int defaultKnowledgeVersionRetention = 20;
+
+  /// 知识草稿自动保存间隔（秒）。
+  static const int knowledgeAutoSaveSeconds = 5;
+
+  /// 工作台最多展示的收藏功能数量。
+  static const int maxWorkspaceFavorites = 8;
+
+  /// 工作台最近使用工具数量。
+  static const int maxRecentTools = 4;
+
+  /// MFA 默认验证码周期（秒）。
+  static const int mfaDefaultPeriodSeconds = 30;
+
+  /// MFA 允许的周期范围（秒）。
+  static const int mfaMinPeriodSeconds = 10;
+  static const int mfaMaxPeriodSeconds = 600;
+
+  /// MFA 首次进入生效的默认锁定配置。
+  static const int mfaDefaultIdleLockSeconds = 60;
+
+  /// 复制 MFA 验证码后自动清理剪贴板的默认秒数。
+  static const int mfaDefaultClipboardClearSeconds = 30;
+
+  /// MFA 独立备份文件格式版本。
+  static const int mfaBackupFormatVersion = 1;
+
+  /// 普通业务备份文件格式版本。
+  static const int businessBackupFormatVersion = 1;
+
+  /// 备份文件大小上限（100MB），防止恶意文件耗尽内存。
+  static const int maxBackupFileBytes = 100 * 1024 * 1024;
+
+  /// 备份密码派生迭代次数（PBKDF2-HMAC-SHA256）。
+  static const int backupKdfIterations = 120000;
+
+  /// 备份密码派生迭代次数上限，导入时拒绝超限参数。
+  static const int backupKdfMaxIterations = 600000;
+
+  /// SSL 检测默认端口。
+  static const int sslDefaultPort = 443;
+
+  /// SSL 证书默认提前提醒天数。
+  static const int sslDefaultReminderDays = 7;
+
+  /// SSL 检测默认连接超时（秒）。
+  static const int sslDefaultTimeoutSeconds = 10;
+
+  /// 网络诊断历史默认保留天数。
+  static const int networkHistoryRetentionDays = 30;
+
+  /// 正则测试输入文本上限（字符），避免复杂表达式阻塞 UI。
+  static const int maxRegexTextLength = 20000;
+
+  /// JSON 工具输入上限（字符）。
+  static const int maxJsonToolLength = 500000;
+
+  /// HTTP 检测响应体最大读取字节数。
+  static const int maxHttpProbeBodyBytes = 32 * 1024;
+
+  /// 批量生成密码 / UUID 的数量上限。
+  static const int maxBatchGenerateCount = 50;
+
+  /// 单个文件哈希流式读取的分块大小。
+  static const int hashChunkBytes = 64 * 1024;
 }

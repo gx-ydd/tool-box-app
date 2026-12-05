@@ -12,7 +12,13 @@ enum AiOperationType {
   createNextTask('create_next_task', '生成下次待办'),
   completeAndCreateNext('complete_and_create_next', '完成并生成下次待办'),
   batchCreateTasks('batch_create_tasks', '批量新增任务'),
-  batchDeleteTasks('batch_delete_tasks', '批量删除任务');
+  batchDeleteTasks('batch_delete_tasks', '批量删除任务'),
+  createKnowledge('create_knowledge', '新增知识文档'),
+  updateKnowledge('update_knowledge', '修改知识文档'),
+  deleteKnowledge('delete_knowledge', '删除知识文档'),
+  createTaskFromKnowledge('create_task_from_knowledge', '从知识创建任务'),
+  linkKnowledgeToAsset('link_knowledge_to_asset', '关联知识到资产'),
+  linkKnowledgeToTask('link_knowledge_to_task', '关联知识到任务');
 
   const AiOperationType(this.wire, this.label);
 

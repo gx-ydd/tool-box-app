@@ -328,3 +328,15 @@ createTask
  ├─ rollForward
  └─ reconcile：补注册 / 清残留 / 重排漂移 / 标记逾期 / 汇总提醒
 ```
+
+---
+
+## V3.2.0 补充
+
+- 通知机制本身未改动：仍由 `flutter_local_notifications` 系统调度，SQLite 为唯一事实来源，
+  六态状态、对账服务与 60 条窗口全部沿用。
+- 数据库升级到 v5 后，`task_instances` 的通知字段保持不变，迁移完成后
+  `recoverOnStartup()` 会重新对账，保证升级用户不会丢提醒。
+- **备份恢复后必须重新注册通知**：`BusinessBackupService` 在恢复事务提交后调用
+  `TaskService.recoverOnStartup()`，不沿用旧设备的系统通知注册状态。
+- 工作台「提醒健康检查」入口保留，同时可从工作台的运维管理分组进入。

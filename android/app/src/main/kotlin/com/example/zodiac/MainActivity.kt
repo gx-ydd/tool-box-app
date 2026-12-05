@@ -10,7 +10,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
@@ -19,8 +19,12 @@ import io.flutter.plugin.common.MethodChannel
  * 打开通知设置、读取/申请忽略电池优化、读取后台限制。
  *
  * 这些信息用于「提醒健康检查」页面，避免为小功能引入额外插件。
+ *
+ * 注意：必须继承 FlutterFragmentActivity。local_auth 的 BiometricPrompt 要求
+ * 宿主是 FragmentActivity，否则 authenticate() 会抛
+ * `LocalAuthException(code uiUnavailable, The current Activity must be a FragmentActivity.)`。
  */
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private val channelName = "app.zodiac/system"
 
     private companion object {

@@ -189,6 +189,38 @@ class SettingsPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
+          const _SectionLabel('安全与备份'),
+          Card(
+            child: Column(
+              children: <Widget>[
+                ListTile(
+                  leading: const Icon(Icons.shield_outlined),
+                  title: const Text('虚拟 MFA 身份验证器'),
+                  subtitle: const Text('标准 TOTP 验证码，密钥保存在系统安全存储'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push(RoutePath.mfa),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.lock_outline_rounded),
+                  title: const Text('验证器加密备份'),
+                  subtitle: const Text('独立加密文件，不包含在普通备份中'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push(RoutePath.mfaBackup),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.backup_outlined),
+                  title: const Text('数据备份与恢复'),
+                  subtitle: const Text('任务、资产、知识库、聊天记录与工具偏好'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push(RoutePath.backup),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          const _SectionLabel('工作台与知识库'),
+          const _WorkspaceSettingsCard(),
+          const SizedBox(height: AppSpacing.lg),
           const _SectionLabel(AppStrings.dataStats),
           Card(
             child: Padding(
@@ -310,6 +342,94 @@ class _StatColumn extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 工作台与知识库显示偏好。
+class _WorkspaceSettingsCard extends ConsumerStatefulWidget {
+  const _WorkspaceSettingsCard();
+
+  @override
+  ConsumerState<_WorkspaceSettingsCard> createState() =>
+      _WorkspaceSettingsCardState();
+}
+
+class _WorkspaceSettingsCardState
+    extends ConsumerState<_WorkspaceSettingsCard> {
+  @override
+  Widget build(BuildContext context) {
+    final settings = ref.watch(appSettingsServiceProvider);
+    final indexMode = ref.watch(knowledgeSearchServiceProvider).indexMode;
+    return Card(
+      child: Column(
+        children: <Widget>[
+          SwitchListTile(
+            secondary: const Icon(Icons.dashboard_outlined),
+            title: const Text('显示运维概览'),
+            subtitle: const Text('今日待办、逾期与资产到期统计'),
+            value: settings.workspaceShowOverview,
+            onChanged: (value) async {
+              await settings.setWorkspaceShowOverview(value);
+              if (mounted) setState(() {});
+            },
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.star_outline_rounded),
+            title: const Text('显示常用功能'),
+            value: settings.workspaceShowFavorites,
+            onChanged: (value) async {
+              await settings.setWorkspaceShowFavorites(value);
+              if (mounted) setState(() {});
+            },
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.history_rounded),
+            title: const Text('显示最近使用'),
+            value: settings.workspaceShowRecentTools,
+            onChanged: (value) async {
+              await settings.setWorkspaceShowRecentTools(value);
+              if (mounted) setState(() {});
+            },
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.auto_awesome_outlined),
+            title: const Text('启用全局 AI 悬浮入口'),
+            subtitle: const Text('敏感页面会自动隐藏入口'),
+            value: settings.aiFloatingEnabled,
+            onChanged: (value) async {
+              await settings.setAiFloatingEnabled(value);
+              if (mounted) setState(() {});
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.history_edu_outlined),
+            title: const Text('知识版本保留数量'),
+            subtitle: Text('保留最近 ${settings.knowledgeVersionRetention} 个正式版本'),
+            trailing: DropdownButton<int>(
+              value: settings.knowledgeVersionRetention,
+              items: const <int>[10, 20, 30, 50]
+                  .map(
+                    (value) => DropdownMenuItem<int>(
+                      value: value,
+                      child: Text('$value'),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) async {
+                if (value == null) return;
+                await settings.setKnowledgeVersionRetention(value);
+                if (mounted) setState(() {});
+              },
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.search_rounded),
+            title: const Text('知识全文检索'),
+            subtitle: Text(indexMode),
+          ),
+        ],
+      ),
     );
   }
 }

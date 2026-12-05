@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../app/providers/app_providers.dart';
+import '../../../../app/router/route_path.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/exceptions/app_exception.dart';
@@ -245,6 +246,8 @@ class _DetailBody extends ConsumerWidget {
             );
           },
         ),
+        const SizedBox(height: AppSpacing.lg),
+        _AssetMfaSection(assetId: asset.id),
       ],
     );
   }
@@ -412,5 +415,91 @@ class _LinkedTaskTile extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// 资产关联的 MFA 账号（只展示元数据，不展示任何密钥或验证码）。
+///
+/// 点击进入验证器时仍需完成本机身份验证，避免「从资产详情绕过解锁」。
+class _AssetMfaSection extends ConsumerWidget {
+  const _AssetMfaSection({required this.assetId});
+
+  final String assetId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return FutureBuilder(
+      future: _load(ref),
+      builder: (context, snapshot) {
+        final accounts = snapshot.data ?? const <String>[];
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const SizedBox(
+            height: 48,
+            child: Center(
+              child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text('关联的 MFA 账号', style: theme.textTheme.titleSmall),
+            const SizedBox(height: AppSpacing.sm),
+            if (accounts.isEmpty)
+              Text(
+                '暂无关联账号。可在「虚拟 MFA」的账号编辑页中关联本资产。',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              )
+            else
+              Card(
+                child: Column(
+                  children: <Widget>[
+                    for (var i = 0; i < accounts.length; i++) ...<Widget>[
+                      if (i > 0) const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.shield_outlined),
+                        title: Text(accounts[i]),
+                        subtitle: const Text('验证码需在验证器中解锁查看'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => context.push(RoutePath.mfa),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              '密钥与验证码不会写入资产数据；删除资产不会删除验证器账号。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<List<String>> _load(WidgetRef ref) async {
+    final relations = await ref
+        .read(assetMfaRelationDaoProvider)
+        .listByAsset(assetId);
+    final names = <String>[];
+    for (final relation in relations) {
+      final account = await ref
+          .read(mfaAccountDaoProvider)
+          .findById(relation.mfaAccountId);
+      if (account == null) continue;
+      names.add(account.displayName);
+    }
+    return names;
   }
 }

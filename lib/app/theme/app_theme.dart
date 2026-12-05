@@ -114,6 +114,20 @@ class AppTheme {
 
   static ThemeData dark() => _build(Brightness.dark);
 
+  /// 横向无界容器（`Row` 的非 flex 子项、`OverflowBar` 等）里的按钮样式。
+  ///
+  /// 主题中 `FilledButton` / `OutlinedButton` 的 `minimumSize` 使用
+  /// `Size.fromHeight(...)`，其宽度是 `double.infinity`——这是为了让按钮在
+  /// `Column` 里占满整行。但 `Row` 会给非 flex 子项**无界**的横向约束，
+  /// 此时无限最小宽度会触发
+  /// `BoxConstraints forces an infinite width` 断言并让整页渲染失败。
+  ///
+  /// 因此横向排列的按钮必须显式给出有限宽度：`Expanded` 包裹，
+  /// 或使用本方法。
+  static ButtonStyle horizontalButtonStyle({
+    Size minimumSize = const Size(88, 48),
+  }) => ButtonStyle(minimumSize: WidgetStatePropertyAll<Size>(minimumSize));
+
   static ThemeData _build(Brightness brightness) {
     final scheme = ColorScheme.fromSeed(
       seedColor: _seed,

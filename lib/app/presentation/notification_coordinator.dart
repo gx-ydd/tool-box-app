@@ -90,10 +90,13 @@ class _NotificationCoordinatorState
 
   /// 补齐执行记录并校准系统通知。
   Future<void> _recover() async {
-    if (_recovering) return;
+    if (_recovering || !mounted) return;
     _recovering = true;
     try {
       await ref.read(taskServiceProvider).recoverOnStartup();
+      // App 可能已在恢复过程中退出：此时再 invalidate / refresh 会把已失活的
+      // 订阅者标记为脏，触发「dirty widget in the wrong build scope」。
+      if (!mounted) return;
       ref.invalidate(notificationStatusProvider);
       await ref.read(pendingTasksProvider.notifier).refresh();
     } on Object catch (error, stackTrace) {
@@ -104,6 +107,7 @@ class _NotificationCoordinatorState
   }
 
   Future<void> _handleTap(NotificationTap tap) async {
+    if (!mounted) return;
     // 幂等保护：同一记录的同一种操作在 1.5 秒内只执行一次。
     final key = '${tap.instanceId}:${tap.actionId}';
     final now = DateTime.now();

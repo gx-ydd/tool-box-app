@@ -1,24 +1,59 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/database/app_database.dart';
+import '../../core/security/biometric_service.dart';
+import '../../core/security/encryption_service.dart';
+import '../../core/security/secure_clipboard_service.dart';
+import '../../core/services/app_settings_service.dart';
+import '../../core/services/file_storage_service.dart';
 import '../../core/services/image_preprocess_service.dart';
 import '../../core/services/image_source_service.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/services/ocr_service.dart';
+import '../../core/services/qr_scan_service.dart';
 import '../../core/services/secure_storage_service.dart';
 import '../../core/services/storage_service.dart';
 import '../../core/services/system_settings_service.dart';
 import '../../core/services/timezone_service.dart';
+import '../../features/authenticator/data/dao/asset_mfa_relation_dao.dart';
+import '../../features/authenticator/data/dao/mfa_account_dao.dart';
+import '../../features/authenticator/data/dao/mfa_category_dao.dart';
+import '../../features/authenticator/domain/services/mfa_account_service.dart';
+import '../../features/authenticator/domain/services/mfa_backup_service.dart';
+import '../../features/authenticator/domain/services/mfa_category_service.dart';
+import '../../features/authenticator/domain/services/mfa_lock_service.dart';
+import '../../features/authenticator/domain/services/mfa_secret_store.dart';
+import '../../features/authenticator/domain/services/totp_service.dart';
 import '../../features/ai_assistant/data/dao/ai_task_operation_dao.dart';
 import '../../features/ai_assistant/data/dao/chat_dao.dart';
 import '../../features/ai_assistant/data/repositories/ai_config_repository.dart';
 import '../../features/ai_assistant/domain/ai_chat_engine.dart';
 import '../../features/ai_assistant/domain/ai_tool_registry.dart';
+import '../../features/ai_assistant/domain/knowledge/ai_knowledge_query_service.dart';
+import '../../features/ai_assistant/domain/knowledge/ai_knowledge_validator.dart';
 import '../../features/ai_assistant/domain/local_task_query_service.dart';
 import '../../features/ai_assistant/domain/openai_client.dart';
 import '../../features/ai_assistant/domain/services/ai_operation_executor.dart';
 import '../../features/ai_assistant/domain/services/ai_operation_validator.dart';
 import '../../features/ai_assistant/domain/services/ai_task_operation_service.dart';
+import '../../features/knowledge_base/data/dao/knowledge_attachment_dao.dart';
+import '../../features/knowledge_base/data/dao/knowledge_category_dao.dart';
+import '../../features/knowledge_base/data/dao/knowledge_document_dao.dart';
+import '../../features/knowledge_base/data/dao/knowledge_relation_dao.dart';
+import '../../features/knowledge_base/data/dao/knowledge_tag_dao.dart';
+import '../../features/knowledge_base/data/dao/knowledge_version_dao.dart';
+import '../../features/knowledge_base/domain/services/knowledge_attachment_service.dart';
+import '../../features/knowledge_base/domain/services/knowledge_category_service.dart';
+import '../../features/knowledge_base/domain/services/knowledge_document_service.dart';
+import '../../features/knowledge_base/domain/services/knowledge_search_service.dart';
+import '../../features/backup/domain/services/business_backup_service.dart';
+import '../../features/ssl_checker/data/dao/ssl_record_dao.dart';
+import '../../features/ssl_checker/domain/services/ssl_asset_service.dart';
+import '../../features/ssl_checker/domain/services/ssl_checker_service.dart';
+import '../../features/toolbox/domain/dns_resolver.dart';
+import '../../features/toolbox/domain/network_probe_service.dart';
+import '../../features/toolbox/domain/password_generator.dart';
+import '../../features/workspace/domain/tool_preference_service.dart';
 import '../../features/assets/data/dao/asset_dao.dart';
 import '../../features/assets/data/dao/asset_import_batch_dao.dart';
 import '../../features/assets/data/repositories/asset_repository.dart';
@@ -81,6 +116,254 @@ final Provider<NotificationService> notificationServiceProvider =
 /// 系统设置跳转与电池优化/后台限制检测（原生 MethodChannel）。
 final Provider<SystemSettingsService> systemSettingsServiceProvider =
     Provider<SystemSettingsService>((ref) => const SystemSettingsService());
+
+/// 非敏感应用配置（V3.2.0 工作台、知识库、MFA、网络与备份偏好）。
+final Provider<AppSettingsService> appSettingsServiceProvider =
+    Provider<AppSettingsService>(
+      (ref) => AppSettingsService(ref.watch(storageServiceProvider)),
+    );
+
+/// 应用私有文件存储（知识附件、备份文件）。
+final Provider<FileStorageService> fileStorageServiceProvider =
+    Provider<FileStorageService>((ref) => FileStorageService());
+
+/// 认证加密服务（AES-256-GCM + PBKDF2）。
+final Provider<EncryptionService> encryptionServiceProvider =
+    Provider<EncryptionService>((ref) => EncryptionService());
+
+/// 本地身份验证（指纹 / Face ID / 设备凭证）。
+final Provider<LocalAuthenticator> localAuthenticatorProvider =
+    Provider<LocalAuthenticator>((ref) => BiometricService());
+
+/// 敏感剪贴板：复制后自动清理，且不会覆盖用户后续复制的内容。
+final Provider<SecureClipboardService> secureClipboardServiceProvider =
+    Provider<SecureClipboardService>((ref) {
+      final service = SecureClipboardService();
+      ref.onDispose(service.dispose);
+      return service;
+    });
+
+/// 本机二维码识别（ML Kit 条码识别）。
+final Provider<QrScanService> qrScanServiceProvider = Provider<QrScanService>((
+  ref,
+) {
+  final service = QrScanService();
+  ref.onDispose(service.dispose);
+  return service;
+});
+
+// ---------------------------------------------------------------- MFA
+
+final Provider<MfaCategoryDao> mfaCategoryDaoProvider =
+    Provider<MfaCategoryDao>(
+      (ref) => MfaCategoryDao(ref.watch(appDatabaseProvider).db),
+    );
+
+final Provider<MfaAccountDao> mfaAccountDaoProvider = Provider<MfaAccountDao>(
+  (ref) => MfaAccountDao(ref.watch(appDatabaseProvider).db),
+);
+
+final Provider<AssetMfaRelationDao> assetMfaRelationDaoProvider =
+    Provider<AssetMfaRelationDao>(
+      (ref) => AssetMfaRelationDao(ref.watch(appDatabaseProvider).db),
+    );
+
+final Provider<TotpService> totpServiceProvider = Provider<TotpService>(
+  (ref) => TotpService(),
+);
+
+/// MFA 锁定服务：解锁会话仅存在内存，UI 状态不能作为明文密钥访问依据。
+final Provider<MfaLockService> mfaLockServiceProvider =
+    Provider<MfaLockService>((ref) {
+      final settings = ref.watch(appSettingsServiceProvider);
+      return MfaLockService(
+        authenticator: ref.watch(localAuthenticatorProvider),
+        idleSeconds: settings.mfaIdleLockSeconds,
+      );
+    });
+
+final Provider<MfaSecretStore> mfaSecretStoreProvider =
+    Provider<MfaSecretStore>(
+      (ref) => MfaSecretStore(
+        secureStorage: ref.watch(secureStorageServiceProvider),
+        lockService: ref.watch(mfaLockServiceProvider),
+      ),
+    );
+
+final Provider<MfaCategoryService> mfaCategoryServiceProvider =
+    Provider<MfaCategoryService>(
+      (ref) => MfaCategoryService(dao: ref.watch(mfaCategoryDaoProvider)),
+    );
+
+final Provider<MfaAccountService> mfaAccountServiceProvider =
+    Provider<MfaAccountService>(
+      (ref) => MfaAccountService(
+        accountDao: ref.watch(mfaAccountDaoProvider),
+        relationDao: ref.watch(assetMfaRelationDaoProvider),
+        categoryService: ref.watch(mfaCategoryServiceProvider),
+        secretStore: ref.watch(mfaSecretStoreProvider),
+        lockService: ref.watch(mfaLockServiceProvider),
+        totpService: ref.watch(totpServiceProvider),
+      ),
+    );
+
+final Provider<MfaBackupService> mfaBackupServiceProvider =
+    Provider<MfaBackupService>(
+      (ref) => MfaBackupService(
+        accountService: ref.watch(mfaAccountServiceProvider),
+        secretStore: ref.watch(mfaSecretStoreProvider),
+        lockService: ref.watch(mfaLockServiceProvider),
+        fileStorage: ref.watch(fileStorageServiceProvider),
+        encryptionService: ref.watch(encryptionServiceProvider),
+      ),
+    );
+
+// ---------------------------------------------------------------- 知识库
+
+final Provider<KnowledgeCategoryDao> knowledgeCategoryDaoProvider =
+    Provider<KnowledgeCategoryDao>(
+      (ref) => KnowledgeCategoryDao(ref.watch(appDatabaseProvider).db),
+    );
+
+final Provider<KnowledgeDocumentDao> knowledgeDocumentDaoProvider =
+    Provider<KnowledgeDocumentDao>(
+      (ref) => KnowledgeDocumentDao(ref.watch(appDatabaseProvider).db),
+    );
+
+final Provider<KnowledgeTagDao> knowledgeTagDaoProvider =
+    Provider<KnowledgeTagDao>(
+      (ref) => KnowledgeTagDao(ref.watch(appDatabaseProvider).db),
+    );
+
+final Provider<KnowledgeVersionDao> knowledgeVersionDaoProvider =
+    Provider<KnowledgeVersionDao>(
+      (ref) => KnowledgeVersionDao(ref.watch(appDatabaseProvider).db),
+    );
+
+final Provider<KnowledgeDraftDao> knowledgeDraftDaoProvider =
+    Provider<KnowledgeDraftDao>(
+      (ref) => KnowledgeDraftDao(ref.watch(appDatabaseProvider).db),
+    );
+
+final Provider<KnowledgeFileDao> knowledgeFileDaoProvider =
+    Provider<KnowledgeFileDao>(
+      (ref) => KnowledgeFileDao(ref.watch(appDatabaseProvider).db),
+    );
+
+final Provider<KnowledgeAttachmentDao> knowledgeAttachmentDaoProvider =
+    Provider<KnowledgeAttachmentDao>(
+      (ref) => KnowledgeAttachmentDao(ref.watch(appDatabaseProvider).db),
+    );
+
+final Provider<KnowledgeRelationDao> knowledgeRelationDaoProvider =
+    Provider<KnowledgeRelationDao>(
+      (ref) => KnowledgeRelationDao(ref.watch(appDatabaseProvider).db),
+    );
+
+final Provider<KnowledgeCategoryService> knowledgeCategoryServiceProvider =
+    Provider<KnowledgeCategoryService>(
+      (ref) => KnowledgeCategoryService(
+        categoryDao: ref.watch(knowledgeCategoryDaoProvider),
+        documentDao: ref.watch(knowledgeDocumentDaoProvider),
+      ),
+    );
+
+final Provider<KnowledgeDocumentService> knowledgeDocumentServiceProvider =
+    Provider<KnowledgeDocumentService>(
+      (ref) => KnowledgeDocumentService(
+        database: ref.watch(appDatabaseProvider),
+        documentDao: ref.watch(knowledgeDocumentDaoProvider),
+        categoryService: ref.watch(knowledgeCategoryServiceProvider),
+        categoryDao: ref.watch(knowledgeCategoryDaoProvider),
+        tagDao: ref.watch(knowledgeTagDaoProvider),
+        versionDao: ref.watch(knowledgeVersionDaoProvider),
+        draftDao: ref.watch(knowledgeDraftDaoProvider),
+        attachmentDao: ref.watch(knowledgeAttachmentDaoProvider),
+        versionRetention: () =>
+            ref.read(appSettingsServiceProvider).knowledgeVersionRetention,
+      ),
+    );
+
+final Provider<KnowledgeSearchService> knowledgeSearchServiceProvider =
+    Provider<KnowledgeSearchService>(
+      (ref) => KnowledgeSearchService(
+        documentDao: ref.watch(knowledgeDocumentDaoProvider),
+        categoryDao: ref.watch(knowledgeCategoryDaoProvider),
+        relationDao: ref.watch(knowledgeRelationDaoProvider),
+      ),
+    );
+
+final Provider<KnowledgeAttachmentService> knowledgeAttachmentServiceProvider =
+    Provider<KnowledgeAttachmentService>(
+      (ref) => KnowledgeAttachmentService(
+        fileDao: ref.watch(knowledgeFileDaoProvider),
+        attachmentDao: ref.watch(knowledgeAttachmentDaoProvider),
+        fileStorage: ref.watch(fileStorageServiceProvider),
+        maxAttachmentBytes: () =>
+            ref.read(appSettingsServiceProvider).knowledgeMaxAttachmentBytes,
+      ),
+    );
+
+// ---------------------------------------------------------------- 工作台与工具
+
+final Provider<ToolPreferenceService> toolPreferenceServiceProvider =
+    Provider<ToolPreferenceService>(
+      (ref) => ToolPreferenceService(
+        ref.watch(appDatabaseProvider).db,
+        usageEnabled: () =>
+            ref.read(appSettingsServiceProvider).toolUsageStatsEnabled,
+      ),
+    );
+
+final Provider<PasswordGenerator> passwordGeneratorProvider =
+    Provider<PasswordGenerator>((ref) => PasswordGenerator());
+
+final Provider<DnsResolver> dnsResolverProvider = Provider<DnsResolver>(
+  (ref) => DnsResolver(),
+);
+
+final Provider<NetworkProbeService> networkProbeServiceProvider =
+    Provider<NetworkProbeService>((ref) => NetworkProbeService());
+
+final Provider<SslCheckerService> sslCheckerServiceProvider =
+    Provider<SslCheckerService>((ref) => SslCheckerService());
+
+final Provider<SslRecordDao> sslRecordDaoProvider = Provider<SslRecordDao>(
+  (ref) => SslRecordDao(ref.watch(appDatabaseProvider).db),
+);
+
+final Provider<SslAssetService> sslAssetServiceProvider =
+    Provider<SslAssetService>(
+      (ref) => SslAssetService(
+        assetRepository: ref.watch(assetRepositoryProvider),
+        recordDao: ref.watch(sslRecordDaoProvider),
+        taskLinkService: ref.watch(assetTaskLinkServiceProvider),
+      ),
+    );
+
+// ---------------------------------------------------------------- 备份
+
+final Provider<BackupRecordDao> backupRecordDaoProvider =
+    Provider<BackupRecordDao>(
+      (ref) => BackupRecordDao(ref.watch(appDatabaseProvider).db),
+    );
+
+final Provider<BusinessBackupService> businessBackupServiceProvider =
+    Provider<BusinessBackupService>(
+      (ref) => BusinessBackupService(
+        database: ref.watch(appDatabaseProvider).db,
+        fileStorage: ref.watch(fileStorageServiceProvider),
+        encryptionService: ref.watch(encryptionServiceProvider),
+        recordDao: ref.watch(backupRecordDaoProvider),
+        afterRestore: () async {
+          // 恢复后重新补齐周期记录并校准系统通知（幂等）。
+          await ref.read(taskServiceProvider).recoverOnStartup();
+          ref
+              .read(taskChangeNotifierProvider)
+              .notify(TaskChangeType.taskUpdated);
+        },
+      ),
+    );
 
 // ---------------------------------------------------------------- 任务相关
 
@@ -256,6 +539,8 @@ final Provider<AiOperationExecutor> aiOperationExecutorProvider =
         reminderScheduler: ref.watch(reminderSchedulerProvider),
         changeNotifier: ref.watch(taskChangeNotifierProvider),
         timezoneService: ref.watch(timezoneServiceProvider),
+        knowledgeDocumentService: ref.watch(knowledgeDocumentServiceProvider),
+        knowledgeRelationDao: ref.watch(knowledgeRelationDaoProvider),
       ),
     );
 
@@ -267,12 +552,34 @@ final Provider<AiTaskOperationService> aiTaskOperationServiceProvider =
       ),
     );
 
+/// AI 知识库查询：只在允许 AI 读取的文档范围内检索。
+final Provider<AiKnowledgeQueryService> aiKnowledgeQueryServiceProvider =
+    Provider<AiKnowledgeQueryService>(
+      (ref) => AiKnowledgeQueryService(
+        categoryService: ref.watch(knowledgeCategoryServiceProvider),
+        searchService: ref.watch(knowledgeSearchServiceProvider),
+        relationDao: ref.watch(knowledgeRelationDaoProvider),
+      ),
+    );
+
+/// AI 知识库写入校验：prepare_* 只生成计划，不直接写库。
+final Provider<AiKnowledgeValidator> aiKnowledgeValidatorProvider =
+    Provider<AiKnowledgeValidator>(
+      (ref) => AiKnowledgeValidator(
+        categoryService: ref.watch(knowledgeCategoryServiceProvider),
+        documentService: ref.watch(knowledgeDocumentServiceProvider),
+        taskRepository: ref.watch(taskRepositoryProvider),
+      ),
+    );
+
 final Provider<AiToolRegistry> aiToolRegistryProvider =
     Provider<AiToolRegistry>(
       (ref) => AiToolRegistry(
         queryService: ref.watch(localTaskQueryServiceProvider),
         validator: ref.watch(aiOperationValidatorProvider),
         operationService: ref.watch(aiTaskOperationServiceProvider),
+        knowledgeQueryService: ref.watch(aiKnowledgeQueryServiceProvider),
+        knowledgeValidator: ref.watch(aiKnowledgeValidatorProvider),
       ),
     );
 

@@ -4,6 +4,8 @@ import '../../../core/exceptions/app_exception.dart';
 import '../../../core/utils/date_time_utils.dart';
 import '../../../core/utils/logger_utils.dart';
 import '../data/models/ai_task_operation.dart';
+import 'knowledge/ai_knowledge_query_service.dart';
+import 'knowledge/ai_knowledge_validator.dart';
 import 'local_task_query_service.dart';
 import 'services/ai_operation_validator.dart';
 import 'services/ai_task_operation_service.dart';
@@ -26,13 +28,19 @@ class AiToolRegistry {
     required LocalTaskQueryService queryService,
     required AiOperationValidator validator,
     required AiTaskOperationService operationService,
+    AiKnowledgeQueryService? knowledgeQueryService,
+    AiKnowledgeValidator? knowledgeValidator,
   }) : _queryService = queryService,
        _validator = validator,
-       _operationService = operationService;
+       _operationService = operationService,
+       _knowledgeQueryService = knowledgeQueryService,
+       _knowledgeValidator = knowledgeValidator;
 
   final LocalTaskQueryService _queryService;
   final AiOperationValidator _validator;
   final AiTaskOperationService _operationService;
+  final AiKnowledgeQueryService? _knowledgeQueryService;
+  final AiKnowledgeValidator? _knowledgeValidator;
 
   AiToolContext? _context;
 
@@ -66,6 +74,25 @@ class AiToolRegistry {
       'prepare_complete_and_create_next_task';
   static const String prepareBatchCreateTasks = 'prepare_batch_create_tasks';
   static const String prepareBatchDeleteTasks = 'prepare_batch_delete_tasks';
+
+  // 知识库查询工具
+  static const String getKnowledgeCategories = 'get_knowledge_categories';
+  static const String searchKnowledge = 'search_knowledge';
+  static const String getKnowledgeDocument = 'get_knowledge_document';
+  static const String getRelatedKnowledge = 'get_related_knowledge';
+  static const String getAssetRelatedKnowledge = 'get_asset_related_knowledge';
+  static const String getTaskRelatedKnowledge = 'get_task_related_knowledge';
+
+  // 知识库写入预览工具
+  static const String prepareCreateKnowledge = 'prepare_create_knowledge';
+  static const String prepareUpdateKnowledge = 'prepare_update_knowledge';
+  static const String prepareDeleteKnowledge = 'prepare_delete_knowledge';
+  static const String prepareCreateTaskFromKnowledge =
+      'prepare_create_task_from_knowledge';
+  static const String prepareLinkKnowledgeToAsset =
+      'prepare_link_knowledge_to_asset';
+  static const String prepareLinkKnowledgeToTask =
+      'prepare_link_knowledge_to_task';
 
   /// OpenAI `tools` 字段所需的函数声明。
   List<Map<String, dynamic>> get schemas => <Map<String, dynamic>>[
@@ -286,6 +313,150 @@ class AiToolRegistry {
       },
       required: <String>['instance_ids'],
     ),
+    _tool(
+      getKnowledgeCategories,
+      '查询运维知识库的分类树（含文档数量）。返回的分类 ID 可用于 search_knowledge 与 prepare_create_knowledge。',
+      <String, dynamic>{},
+    ),
+    _tool(
+      searchKnowledge,
+      '搜索允许 AI 读取的知识文档，返回标题与摘要。只能检索用户明确开启「允许 AI 读取」的文档。',
+      <String, dynamic>{
+        'keyword': _stringProperty('关键词，可为空表示按分类浏览'),
+        'category_id': _stringProperty('分类 ID，可选'),
+        'document_type': _enumProperty(<String>[
+          'note',
+          'command',
+          'script',
+          'runbook',
+          'incident',
+          'tutorial',
+          'reference',
+          'checklist',
+        ], '文档类型，可选'),
+        'limit': _integerProperty('返回条数，最多 20'),
+      },
+    ),
+    _tool(
+      getKnowledgeDocument,
+      '读取单篇允许 AI 读取的知识文档内容。若文档未开启 AI 读取，工具会返回错误，必须如实告知用户。',
+      <String, dynamic>{'document_id': _stringProperty('文档 ID')},
+      required: <String>['document_id'],
+    ),
+    _tool(
+      getRelatedKnowledge,
+      '查询与指定文档存在内部引用关系的其他可读文档。',
+      <String, dynamic>{
+        'document_id': _stringProperty('文档 ID'),
+        'limit': _integerProperty('返回条数，默认 5'),
+      },
+      required: <String>['document_id'],
+    ),
+    _tool(
+      getAssetRelatedKnowledge,
+      '查询与某个 IT 资产关联且允许 AI 读取的知识文档。',
+      <String, dynamic>{
+        'asset_id': _stringProperty('资产 ID'),
+        'limit': _integerProperty('返回条数，默认 5'),
+      },
+      required: <String>['asset_id'],
+    ),
+    _tool(
+      getTaskRelatedKnowledge,
+      '查询与某个任务关联且允许 AI 读取的知识文档。',
+      <String, dynamic>{
+        'task_id': _stringProperty('任务定义 ID'),
+        'limit': _integerProperty('返回条数，默认 5'),
+      },
+      required: <String>['task_id'],
+    ),
+    _tool(
+      prepareCreateKnowledge,
+      '准备新增知识文档的操作计划。分类 ID 为空时归入「其他」；默认不允许 AI 读取。',
+      <String, dynamic>{
+        'title': _stringProperty('文档标题'),
+        'content': _stringProperty('Markdown 正文'),
+        'category_id': _stringProperty('分类 ID，可选'),
+        'document_type': _enumProperty(<String>[
+          'note',
+          'command',
+          'script',
+          'runbook',
+          'incident',
+          'tutorial',
+          'reference',
+          'checklist',
+        ], '文档类型，默认 note'),
+        'summary': _stringProperty('摘要，可选'),
+        'tags': <String, dynamic>{
+          'type': 'array',
+          'description': '标签列表，可选',
+          'items': <String, dynamic>{'type': 'string'},
+        },
+        'ai_access_enabled': <String, dynamic>{
+          'type': 'boolean',
+          'description': '是否允许 AI 读取，默认 false',
+        },
+        'code_language': _stringProperty('代码语言，可选'),
+      },
+      required: <String>['title', 'content'],
+    ),
+    _tool(
+      prepareUpdateKnowledge,
+      '准备修改知识文档的操作计划。修改会生成新的历史版本。',
+      <String, dynamic>{
+        'document_id': _stringProperty('文档 ID'),
+        'title': _stringProperty('新标题，可选'),
+        'content': _stringProperty('新正文，可选'),
+        'summary': _stringProperty('新摘要，可选'),
+        'category_id': _stringProperty('新分类 ID，可选'),
+        'tags': <String, dynamic>{
+          'type': 'array',
+          'description': '新标签列表，可选',
+          'items': <String, dynamic>{'type': 'string'},
+        },
+      },
+      required: <String>['document_id'],
+    ),
+    _tool(
+      prepareDeleteKnowledge,
+      '准备删除知识文档的操作计划（软删除，历史版本保留）。',
+      <String, dynamic>{'document_id': _stringProperty('文档 ID')},
+      required: <String>['document_id'],
+    ),
+    _tool(
+      prepareCreateTaskFromKnowledge,
+      '准备「根据知识文档创建运维任务」的操作计划，创建后自动建立任务关联。',
+      <String, dynamic>{
+        'document_id': _stringProperty('文档 ID'),
+        'title': _stringProperty('任务标题，可选'),
+        'description': _stringProperty('任务描述，可选'),
+        'reminder_at': _stringProperty('提醒时间（ISO 格式），可选，默认明天同一时间'),
+      },
+      required: <String>['document_id'],
+    ),
+    _tool(
+      prepareLinkKnowledgeToAsset,
+      '准备「知识关联资产」的操作计划。relation_type 支持 reference / maintenance / deployment / incident / runbook / other。',
+      <String, dynamic>{
+        'document_id': _stringProperty('文档 ID'),
+        'asset_id': _stringProperty('资产 ID'),
+        'relation_type': _stringProperty('关联类型，可选'),
+        'description': _stringProperty('关联说明，可选'),
+      },
+      required: <String>['document_id', 'asset_id'],
+    ),
+    _tool(
+      prepareLinkKnowledgeToTask,
+      '准备「知识关联任务」的操作计划。relation_type 支持 reference / runbook / incident / follow_up / other。',
+      <String, dynamic>{
+        'document_id': _stringProperty('文档 ID'),
+        'task_id': _stringProperty('任务定义 ID'),
+        'relation_type': _stringProperty('关联类型，可选'),
+        'description': _stringProperty('关联说明，可选'),
+      },
+      required: <String>['document_id', 'task_id'],
+    ),
   ];
 
   /// 执行工具调用，返回 JSON 字符串作为 `tool` 消息内容。
@@ -404,6 +575,80 @@ class AiToolRegistry {
             args,
             _validator.batchDeleteTasks,
           );
+        case getKnowledgeCategories:
+          return jsonEncode(await _requireKnowledgeQuery().categories());
+        case searchKnowledge:
+          return jsonEncode(
+            await _requireKnowledgeQuery().search(
+              keyword: _optionalString(args, 'keyword') ?? '',
+              categoryId: _optionalString(args, 'category_id'),
+              documentType: _optionalString(args, 'document_type'),
+              limit: _optionalInt(args['limit']) ?? 8,
+            ),
+          );
+        case getKnowledgeDocument:
+          return jsonEncode(
+            await _requireKnowledgeQuery().document(
+              _requireString(args, 'document_id'),
+            ),
+          );
+        case getRelatedKnowledge:
+          return jsonEncode(
+            await _requireKnowledgeQuery().related(
+              _requireString(args, 'document_id'),
+              limit: _optionalInt(args['limit']) ?? 5,
+            ),
+          );
+        case getAssetRelatedKnowledge:
+          return jsonEncode(
+            await _requireKnowledgeQuery().forAsset(
+              _requireString(args, 'asset_id'),
+              limit: _optionalInt(args['limit']) ?? 5,
+            ),
+          );
+        case getTaskRelatedKnowledge:
+          return jsonEncode(
+            await _requireKnowledgeQuery().forTask(
+              _requireString(args, 'task_id'),
+              limit: _optionalInt(args['limit']) ?? 5,
+            ),
+          );
+        case prepareCreateKnowledge:
+          return await _prepareKnowledge(
+            AiOperationType.createKnowledge,
+            args,
+            _requireKnowledgeValidator().createKnowledge,
+          );
+        case prepareUpdateKnowledge:
+          return await _prepareKnowledge(
+            AiOperationType.updateKnowledge,
+            args,
+            _requireKnowledgeValidator().updateKnowledge,
+          );
+        case prepareDeleteKnowledge:
+          return await _prepareKnowledge(
+            AiOperationType.deleteKnowledge,
+            args,
+            _requireKnowledgeValidator().deleteKnowledge,
+          );
+        case prepareCreateTaskFromKnowledge:
+          return await _prepareKnowledge(
+            AiOperationType.createTaskFromKnowledge,
+            args,
+            _requireKnowledgeValidator().createTaskFromKnowledge,
+          );
+        case prepareLinkKnowledgeToAsset:
+          return await _prepareKnowledge(
+            AiOperationType.linkKnowledgeToAsset,
+            args,
+            _requireKnowledgeValidator().linkToAsset,
+          );
+        case prepareLinkKnowledgeToTask:
+          return await _prepareKnowledge(
+            AiOperationType.linkKnowledgeToTask,
+            args,
+            _requireKnowledgeValidator().linkToTask,
+          );
         default:
           return jsonEncode(<String, dynamic>{'error': '不支持的工具：$name'});
       }
@@ -450,6 +695,59 @@ class AiToolRegistry {
       'preview': payload,
       'note': '已生成待确认操作计划，必须等待用户在界面点击确认后才会执行，禁止声称已完成',
     });
+  }
+
+  Future<String> _prepareKnowledge(
+    AiOperationType type,
+    Map<String, dynamic> args,
+    Future<Map<String, dynamic>> Function(Map<String, dynamic>) build,
+  ) async {
+    final context = _context;
+    if (context == null) {
+      throw const AppException(
+        AppErrorType.validation,
+        '当前对话未绑定操作上下文，无法生成操作计划',
+      );
+    }
+    final payload = await build(args);
+    final operation = await _operationService.createPlan(
+      type: type,
+      payload: payload,
+      sessionId: context.sessionId,
+      messageId: context.messageId,
+    );
+    return jsonEncode(<String, dynamic>{
+      'operation_id': operation.id,
+      'operation_type': type.wire,
+      'operation_label': type.label,
+      'status': operation.status.wire,
+      'expires_at': DateTimeUtils.formatDateTime(operation.expiresAt),
+      'preview': payload['preview'] ?? payload,
+      'note': '已生成待确认操作计划，必须等待用户在界面点击确认后才会写入知识库',
+    });
+  }
+
+  AiKnowledgeQueryService _requireKnowledgeQuery() {
+    final service = _knowledgeQueryService;
+    if (service == null) {
+      throw const AppException(AppErrorType.validation, '知识库查询服务不可用');
+    }
+    return service;
+  }
+
+  AiKnowledgeValidator _requireKnowledgeValidator() {
+    final validator = _knowledgeValidator;
+    if (validator == null) {
+      throw const AppException(AppErrorType.validation, '知识库写入服务不可用');
+    }
+    return validator;
+  }
+
+  int? _optionalInt(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value.trim());
+    return null;
   }
 
   String _taskList(List<Map<String, dynamic>> tasks) {

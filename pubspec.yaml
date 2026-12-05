@@ -2,7 +2,7 @@ name: zodiac
 description: "轻量级个人运维任务管理工具，支持周期任务、系统通知提醒与 AI 日程规划。"
 publish_to: 'none'
 
-version: 3.1.5+9
+version: 3.2.0+10
 
 environment:
   sdk: ^3.12.2
@@ -51,6 +51,13 @@ dependencies:
   image_cropper: ^12.2.1
   google_mlkit_text_recognition: ^0.17.1
   image: ^4.9.1
+  crypto: ^3.0.8
+  qr_flutter: ^4.1.0
+  local_auth: ^3.0.2
+  file_picker: ^13.4.1
+  google_mlkit_barcode_scanning: ^0.16.1
+  pointycastle: ^4.0.0
+  convert: ^3.1.2
 
 dev_dependencies:
   flutter_test:

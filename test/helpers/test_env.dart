@@ -18,6 +18,14 @@ import 'package:zodiac/features/tasks/domain/services/task_category_service.dart
 import 'package:zodiac/features/tasks/domain/services/task_generation_service.dart';
 import 'package:zodiac/features/tasks/domain/services/task_service.dart';
 import 'package:zodiac/features/ai_assistant/data/dao/ai_task_operation_dao.dart';
+import 'package:zodiac/features/knowledge_base/data/dao/knowledge_attachment_dao.dart';
+import 'package:zodiac/features/knowledge_base/data/dao/knowledge_category_dao.dart';
+import 'package:zodiac/features/knowledge_base/data/dao/knowledge_document_dao.dart';
+import 'package:zodiac/features/knowledge_base/data/dao/knowledge_relation_dao.dart';
+import 'package:zodiac/features/knowledge_base/data/dao/knowledge_tag_dao.dart';
+import 'package:zodiac/features/knowledge_base/data/dao/knowledge_version_dao.dart';
+import 'package:zodiac/features/knowledge_base/domain/services/knowledge_category_service.dart';
+import 'package:zodiac/features/knowledge_base/domain/services/knowledge_document_service.dart';
 import 'package:zodiac/features/ai_assistant/domain/services/ai_operation_executor.dart';
 import 'package:zodiac/features/ai_assistant/domain/services/ai_operation_validator.dart';
 import 'package:zodiac/features/ai_assistant/domain/services/ai_task_operation_service.dart';
@@ -218,6 +226,29 @@ Future<TestEnv> createTestEnv() async {
     categoryService: categoryService,
     reminderStrategy: reminderStrategy,
   );
+  // 知识库服务（AI 写入知识时需要）。
+  final knowledgeCategoryDao = KnowledgeCategoryDao(database.db);
+  final knowledgeDocumentDao = KnowledgeDocumentDao(database.db);
+  final knowledgeTagDao = KnowledgeTagDao(database.db);
+  final knowledgeVersionDao = KnowledgeVersionDao(database.db);
+  final knowledgeDraftDao = KnowledgeDraftDao(database.db);
+  final knowledgeAttachmentDao = KnowledgeAttachmentDao(database.db);
+  final knowledgeRelationDao = KnowledgeRelationDao(database.db);
+  final knowledgeCategoryService = KnowledgeCategoryService(
+    categoryDao: knowledgeCategoryDao,
+    documentDao: knowledgeDocumentDao,
+  );
+  final knowledgeDocumentService = KnowledgeDocumentService(
+    database: database,
+    documentDao: knowledgeDocumentDao,
+    categoryService: knowledgeCategoryService,
+    categoryDao: knowledgeCategoryDao,
+    tagDao: knowledgeTagDao,
+    versionDao: knowledgeVersionDao,
+    draftDao: knowledgeDraftDao,
+    attachmentDao: knowledgeAttachmentDao,
+    versionRetention: () => 20,
+  );
   final aiOperationExecutor = AiOperationExecutor(
     database: database,
     taskService: service,
@@ -230,6 +261,8 @@ Future<TestEnv> createTestEnv() async {
     reminderScheduler: reminderScheduler,
     changeNotifier: changeNotifier,
     timezoneService: timezoneService,
+    knowledgeDocumentService: knowledgeDocumentService,
+    knowledgeRelationDao: knowledgeRelationDao,
   );
   final aiOperationService = AiTaskOperationService(
     dao: aiOperationDao,
