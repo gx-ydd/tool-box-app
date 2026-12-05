@@ -487,6 +487,7 @@ class _KnowledgeEditPageState extends ConsumerState<KnowledgeEditPage> {
                     children: <Widget>[
                       Expanded(
                         child: DropdownButtonFormField<String>(
+                          isExpanded: true,
                           initialValue: _categoryId,
                           decoration: const InputDecoration(labelText: '分类'),
                           items: _categories
@@ -510,6 +511,7 @@ class _KnowledgeEditPageState extends ConsumerState<KnowledgeEditPage> {
                       const SizedBox(width: AppSpacing.md),
                       Expanded(
                         child: DropdownButtonFormField<KnowledgeDocumentType>(
+                          isExpanded: true,
                           initialValue: _type,
                           decoration: const InputDecoration(labelText: '类型'),
                           items: KnowledgeDocumentType.values

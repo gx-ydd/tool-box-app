@@ -362,6 +362,7 @@ class _MfaAddPageState extends ConsumerState<MfaAddPage> {
                 children: <Widget>[
                   Expanded(
                     child: DropdownButtonFormField<MfaAlgorithm>(
+                      isExpanded: true,
                       initialValue: _algorithm,
                       decoration: const InputDecoration(labelText: '算法'),
                       items: MfaAlgorithm.values
@@ -382,6 +383,7 @@ class _MfaAddPageState extends ConsumerState<MfaAddPage> {
                   const SizedBox(width: AppSpacing.md),
                   Expanded(
                     child: DropdownButtonFormField<int>(
+                      isExpanded: true,
                       initialValue: _digits,
                       decoration: const InputDecoration(labelText: '位数'),
                       items: const <int>[6, 8]

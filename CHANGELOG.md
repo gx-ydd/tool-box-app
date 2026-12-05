@@ -19,13 +19,20 @@
 - **模型选择写回**：AI 设置页 `await showModalBottomSheet` 后无条件写
   `_modelController.text`，页面若在弹层期间被销毁会写已释放对象；补 `mounted` 检查。
 - **导入结果弹窗**：动态拼接的结果说明改为可滚动内容，避免小屏/大字体下溢出。
+- **下拉框右侧溢出**：`DropdownButtonFormField` 嵌在 `Row` 的 `Expanded` 内却未设
+  `isExpanded`，内部「选中项文本 + 箭头」按自然宽度布局，窄屏/字体放大后超过分配
+  宽度，知识编辑页实测 `A RenderFlex overflowed by 1.1 pixels on the right`。
+  统一为 7 处同类下拉（知识编辑页分类/类型、MFA 新增/编辑页算法/位数、分类编辑页
+  单位）加 `isExpanded: true`，文本省略、箭头定宽。
 
 ### 验证
 
 - 新增 `test/dialog_controller_lifecycle_test.dart`（7 例）：覆盖确定/取消返回值、
   初始值回填、退出动画逐帧无异常、小屏 + 字体放大 + 模拟键盘不溢出、两个业务页面
   弹窗链路及落库。
-- `dart format` 266 文件；`dart analyze` 0 问题；`flutter test` **429 用例全部通过**。
+- 新增 `test/dropdown_overflow_test.dart`（1 例）：窄屏 320px + 1.6x 字体下知识编辑页
+  两个下拉不溢出；已做反向验证（移除修复后测试确实失败）。
+- `dart format` 267 文件；`dart analyze` 0 问题；`flutter test` **430 用例全部通过**。
 
 ## [3.3.1] - 2026-12-05
 

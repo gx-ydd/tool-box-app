@@ -266,6 +266,7 @@ class _CategoryEditPageState extends ConsumerState<CategoryEditPage> {
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: DropdownButtonFormField<ReminderUnit>(
+                  isExpanded: true,
                   initialValue: _unit,
                   decoration: const InputDecoration(
                     labelText: '单位',
