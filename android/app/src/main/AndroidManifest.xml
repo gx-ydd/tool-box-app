@@ -24,10 +24,18 @@
          FlutterFragmentActivity（见 MainActivity.kt）。 -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
 
+    <!-- 敏感数据保护：
+         - allowBackup=false：禁止系统自动云备份（数据库、附件、备份文件）；
+         - fullBackupContent / dataExtractionRules：覆盖 Android 11- 与 12+
+           的备份与设备迁移规则，统一整体排除；
+         - 换机请使用应用内「数据备份与恢复」的加密备份。 -->
     <application
         android:label="工具匣"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules">
         <activity
             android:name=".MainActivity"
             android:exported="true"

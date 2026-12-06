@@ -194,13 +194,18 @@ final Provider<TotpService> totpServiceProvider = Provider<TotpService>(
 );
 
 /// MFA 锁定服务：解锁会话仅存在内存，UI 状态不能作为明文密钥访问依据。
+///
+/// 用 `ref.read` 读取空闲时长：设置变化由页面显式调用 `updateIdleSeconds`，
+/// 避免设置变更导致 Provider 重建、内存解锁会话被意外丢弃（或产生重复定时器）。
 final Provider<MfaLockService> mfaLockServiceProvider =
     Provider<MfaLockService>((ref) {
-      final settings = ref.watch(appSettingsServiceProvider);
-      return MfaLockService(
+      final settings = ref.read(appSettingsServiceProvider);
+      final service = MfaLockService(
         authenticator: ref.watch(localAuthenticatorProvider),
         idleSeconds: settings.mfaIdleLockSeconds,
       );
+      ref.onDispose(service.dispose);
+      return service;
     });
 
 final Provider<MfaSecretStore> mfaSecretStoreProvider =

@@ -36,6 +36,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   LoggerUtils.configure(enableVerbose: kDebugMode);
+  _installGlobalErrorHandlers();
   await initializeDateFormatting('zh_CN');
   Intl.defaultLocale = 'zh_CN';
 
@@ -82,7 +83,63 @@ Future<void> main() async {
     );
   } on Object catch (error, stackTrace) {
     LoggerUtils.e('应用初始化失败', error: error, stackTrace: stackTrace);
-    runApp(BootstrapErrorApp(message: error.toString()));
+    // 界面只展示业务可读提示；原始异常与堆栈只进日志。
+    runApp(
+      BootstrapErrorApp(
+        message: userMessageOf(error, fallback: '应用初始化失败，请重启后重试'),
+      ),
+    );
+  }
+}
+
+/// 安装全局异常处理。
+///
+/// 注意：全局捕获只用于**记录与诊断**，不代表异常已被修复。
+/// - 框架异常（build/layout/paint）：日志脱敏后输出，Release 不弹红屏；
+/// - 异步未捕获异常：统一记录，避免静默崩溃；
+/// - Release 下 ErrorWidget 替换为可读占位，不向用户展示堆栈。
+void _installGlobalErrorHandlers() {
+  FlutterError.onError = (details) {
+    LoggerUtils.e(
+      'Flutter 框架异常',
+      error: details.exception,
+      stackTrace: details.stack,
+    );
+    if (kDebugMode) {
+      FlutterError.presentError(details);
+    }
+  };
+
+  PlatformDispatcher.instance.onError = (error, stackTrace) {
+    LoggerUtils.e('未捕获的异步异常', error: error, stackTrace: stackTrace);
+    // 已记录，返回 true 避免进程被默认处理器终止。
+    return true;
+  };
+
+  if (!kDebugMode) {
+    ErrorWidget.builder = (details) => const _SafeErrorPlaceholder();
+  }
+}
+
+/// Release 下的错误占位：不展示异常文本与堆栈。
+class _SafeErrorPlaceholder extends StatelessWidget {
+  const _SafeErrorPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return const ColoredBox(
+      color: Color(0xFFF5F5F5),
+      child: Center(
+        child: Padding(
+          padding: EdgeInsets.all(16),
+          child: Text(
+            '该部分内容暂时无法显示',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: Color(0xFF757575)),
+          ),
+        ),
+      ),
+    );
   }
 }
 

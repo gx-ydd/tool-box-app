@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 
 import '../../../core/exceptions/app_exception.dart';
+import '../../../core/security/ai_outbound_guard.dart';
 import '../../../core/utils/logger_utils.dart';
 import '../data/models/ai_config.dart';
 
@@ -86,6 +87,13 @@ class OpenAiClient {
   /// 发起一次对话补全请求。
   ///
   /// [onDelta] 仅在流式模式下被调用，用于增量渲染。
+  /// [userRoleOrigin] 决定 `role=user` 消息的来源：聊天默认按「用户输入」
+  /// 处理（命中凭证即阻止发送）；OCR 等系统业务数据传入 businessData，
+  /// 只脱敏不阻断。
+  ///
+  /// 所有消息在发送前都会经过 [AiOutboundGuard]：
+  /// 这是模型请求的唯一出口，聊天、历史、System Prompt、工具结果与
+  /// OCR 业务数据都必须经过同一道检查。
   Future<LlmResponse> complete({
     required AiConfig config,
     required String apiKey,
@@ -95,11 +103,34 @@ class OpenAiClient {
     Map<String, dynamic>? responseFormat,
     void Function(String delta)? onDelta,
     CancelToken? cancelToken,
+    AiOutboundOrigin userRoleOrigin = AiOutboundOrigin.userInput,
   }) async {
     final useStream = stream ?? config.streamEnabled;
+
+    final inspection = AiOutboundGuard.sanitizeMessages(
+      messages,
+      userOrigin: userRoleOrigin,
+    );
+    if (inspection.findings.isNotEmpty) {
+      LoggerUtils.w(
+        'AI 出站内容已处理：${AiOutboundGuard.describeFindings(inspection.findings)}',
+      );
+    }
+    final blocked = inspection.findings.where((item) => item.blocking);
+    if (blocked.isNotEmpty) {
+      final kinds = blocked.map((item) => item.kind.label).toSet().join('、');
+      throw AppException(
+        AppErrorType.validation,
+        '内容中包含疑似认证凭证（$kinds），为避免凭证泄露已阻止发送。'
+        '请移除相关链接、密钥或私钥后重试。',
+        detail: 'outbound blocked: $kinds',
+      );
+    }
+    final safeMessages = inspection.messages;
+
     final body = <String, dynamic>{
       'model': config.model,
-      'messages': messages,
+      'messages': safeMessages,
       'temperature': config.temperature,
       'max_tokens': config.maxTokens,
       if (useStream) 'stream': true,

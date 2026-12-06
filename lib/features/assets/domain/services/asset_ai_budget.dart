@@ -132,6 +132,19 @@ class AiTokenBudgetService {
     );
   }
 
+  /// 单批实际可用的输入预算。
+  ///
+  /// 取两者较小值：
+  /// - `perBatchInputBudget`：单次请求输入上限（已扣协议开销 256）；
+  /// - `availableInputBudget`：模型上下文扣除输出预留与安全余量后的容量。
+  ///
+  /// 只取其中一个都会在极端配置下超出真实上下文。
+  int get batchInputBudget {
+    final perBatch = config.perBatchInputBudget;
+    final available = config.availableInputBudget;
+    return perBatch < available ? perBatch : available;
+  }
+
   /// 根据资产数量与单条预估 Token，计算需要的批次数。
   ///
   /// [assetCount] 资产数量；
@@ -141,11 +154,13 @@ class AiTokenBudgetService {
     required int assetCount,
     required int perAssetTokens,
     required int headerTokens,
+    int systemPromptTokens = 0,
   }) {
     if (assetCount <= 0) return 0;
     final perBatchAssets = computeBatchSize(
       perAssetTokens: perAssetTokens,
       headerTokens: headerTokens,
+      systemPromptTokens: systemPromptTokens,
     );
     if (perBatchAssets <= 0) return 1;
     return (assetCount / perBatchAssets).ceil();
@@ -153,14 +168,26 @@ class AiTokenBudgetService {
 
   /// 在预算约束下计算单批可容纳的资产数量。
   ///
+  /// 预算必须同时覆盖：
+  /// - System Prompt（每次请求都会发送，早期实现遗漏，导致实际请求超限）；
+  /// - 表头与公共信息；
+  /// - JSON Schema / 输出格式说明；
+  /// - 协议开销与安全余量（见 [batchInputBudget]）。
+  ///
   /// 同时受 [AiBudgetConfig.assetBatchMaxSize] 上限约束。
   int computeBatchSize({
     required int perAssetTokens,
     required int headerTokens,
+    int systemPromptTokens = 0,
+    int schemaOverheadTokens = 0,
   }) {
     if (perAssetTokens <= 0) return config.assetBatchMaxSize;
-    final remaining = config.perBatchInputBudget - headerTokens;
-    if (remaining <= 0) return 1;
+    final remaining =
+        batchInputBudget -
+        systemPromptTokens -
+        headerTokens -
+        schemaOverheadTokens;
+    if (remaining <= 0) return 0;
     final byToken = remaining ~/ perAssetTokens;
     if (byToken <= 0) return 0; // 单条就超限，需进一步清理或人工复核
     return byToken < config.assetBatchMaxSize

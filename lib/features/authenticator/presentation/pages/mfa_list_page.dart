@@ -13,6 +13,7 @@ import '../../../../core/widgets/app_states.dart';
 import '../../data/models/mfa_account.dart';
 import '../../data/models/mfa_category.dart';
 import '../../domain/services/mfa_lock_service.dart';
+import '../../domain/services/mfa_secret_store.dart';
 import '../../domain/services/totp_service.dart';
 import '../widgets/mfa_widgets.dart';
 
@@ -52,6 +53,9 @@ class _MfaListPageState extends ConsumerState<MfaListPage>
   late final TotpService _totpService;
   bool _disposed = false;
 
+  /// 加载序列号：多次 `_load` 交错返回时只接受最后一次的结果。
+  int _loadToken = 0;
+
   @override
   void initState() {
     super.initState();
@@ -72,9 +76,8 @@ class _MfaListPageState extends ConsumerState<MfaListPage>
     _disposed = true;
     WidgetsBinding.instance.removeObserver(this);
     _lockService.state.removeListener(_onLockChanged);
-    _timer?.cancel();
-    _secrets.clear();
-    _windows.clear();
+    _stopTimer();
+    _clearSecrets();
     _searchController.dispose();
     super.dispose();
   }
@@ -82,22 +85,38 @@ class _MfaListPageState extends ConsumerState<MfaListPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      // 回到前台立即按真实时间重算，避免显示过期验证码。
+      // 回到前台必须以服务端的真实时间判定会话是否仍有效，
+      // 不能因为页面还显示着旧验证码就认为仍处于解锁状态。
+      final stillUnlocked = _lockService.ensureUnlocked();
+      if (!stillUnlocked) return;
       if (_unlocked) {
         _tick();
         _load(silent: true);
       }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      // 主框架会按设置锁定；此处兜底清理缓存，锁定事件由监听器统一处理。
+      _clearSecrets();
+      _stopTimer();
     }
+  }
+
+  void _clearSecrets() {
+    _secrets.clear();
+    _windows.clear();
   }
 
   void _onLockChanged() {
     if (_disposed || !mounted) return;
     final unlocked = _lockService.isUnlocked;
-    if (unlocked == _unlocked) return;
+    if (unlocked == _unlocked) {
+      // 会话代际变化但仍在解锁态时，缓存仍可用；无需重建。
+      return;
+    }
     if (!unlocked) {
       _stopTimer();
-      _secrets.clear();
-      _windows.clear();
+      _clearSecrets();
     }
     if (!mounted) return;
     setState(() {
@@ -108,6 +127,9 @@ class _MfaListPageState extends ConsumerState<MfaListPage>
 
   Future<void> _load({bool silent = false}) async {
     if (_disposed || !mounted) return;
+    if (!_lockService.isUnlocked) return;
+    final token = ++_loadToken;
+    final generation = _lockService.sessionGeneration;
     if (!silent) {
       setState(() => _loading = true);
     }
@@ -118,16 +140,20 @@ class _MfaListPageState extends ConsumerState<MfaListPage>
     try {
       final accounts = await accountService.all();
       final categories = await categoryService.all();
-      _secrets.clear();
-      _windows.clear();
+      if (!_isLoadResultValid(token, generation)) return;
+      final secrets = <String, String>{};
       for (final account in accounts) {
         if (!account.canGenerateCode) continue;
         try {
-          _secrets[account.id] = await secretStore.read(account.id);
+          secrets[account.id] = await secretStore.readRef(
+            MfaSecretStore.resolveRef(account.id, account.secretRef),
+          );
         } on AppException {
           // 密钥缺失的账号在列表上会显示异常状态，不伪造验证码。
           continue;
         }
+        // 每个账号读取后都重新校验：期间锁定立即放弃本次加载。
+        if (!_isLoadResultValid(token, generation)) return;
       }
       if (!mounted) return;
       setState(() {
@@ -135,15 +161,27 @@ class _MfaListPageState extends ConsumerState<MfaListPage>
         _categories = <String, MfaCategory>{
           for (final category in categories) category.id: category,
         };
+        _secrets
+          ..clear()
+          ..addAll(secrets);
+        _windows.clear();
         _loading = false;
       });
       _tick();
       _startTimer();
     } on AppException catch (error) {
-      if (!mounted) return;
+      if (!_isLoadResultValid(token, generation)) return;
       setState(() => _loading = false);
       showAppSnack(context, error.message, isError: true);
     }
+  }
+
+  /// 异步结果是否仍然可以写入界面。
+  bool _isLoadResultValid(int token, int generation) {
+    if (_disposed || !mounted) return false;
+    if (token != _loadToken) return false;
+    if (generation != _lockService.sessionGeneration) return false;
+    return true;
   }
 
   void _startTimer() {
@@ -158,7 +196,11 @@ class _MfaListPageState extends ConsumerState<MfaListPage>
   }
 
   void _tick() {
-    if (_disposed || !mounted || _secrets.isEmpty) return;
+    if (_disposed || !mounted) return;
+    if (_secrets.isEmpty) return;
+    // 关键修复：每次生成验证码前校验会话，过期/被锁定立即停止刷新，
+    // 不能继续用内存中的密钥生成新的验证码。
+    if (!_lockService.ensureUnlocked()) return;
     final totp = _totpService;
     final now = DateTime.now();
     final next = <String, TotpWindow>{};
@@ -198,6 +240,11 @@ class _MfaListPageState extends ConsumerState<MfaListPage>
   }
 
   Future<void> _copyCode(MfaAccount account) async {
+    // 复制前校验会话：锁定/过期后即使界面上还残留旧验证码也不允许复制。
+    if (!_lockService.ensureUnlocked()) {
+      if (mounted) showAppSnack(context, '验证器已锁定，请重新验证身份', isError: true);
+      return;
+    }
     final window = _windows[account.id];
     if (window == null) {
       showAppSnack(context, '该账号暂时无法生成验证码', isError: true);
@@ -216,6 +263,8 @@ class _MfaListPageState extends ConsumerState<MfaListPage>
     } on AppException {
       // 仅记录使用时间，失败不阻塞复制。
     }
+    // 真实用户操作才续期空闲计时（自动刷新不会续期）。
+    _lockService.touch();
     if (mounted) {
       showAppSnack(
         context,

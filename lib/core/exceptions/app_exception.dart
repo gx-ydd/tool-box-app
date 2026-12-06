@@ -59,6 +59,44 @@ class AppException implements Exception {
       'AppException(${type.name}): $message${detail == null ? '' : ' | $detail'}';
 }
 
+/// 数据库版本不兼容的原因。
+enum DatabaseVersionReason {
+  /// 数据库文件版本高于当前应用代码（用户降级安装了旧版本）。
+  downgrade,
+
+  /// 缺少从某一版本升级所需的迁移脚本。
+  missingMigration,
+}
+
+/// 数据库文件版本与应用代码不兼容。
+///
+/// 这是**明确拒绝**而不是自动修复：不删除数据库、不重建表、不覆盖版本号，
+/// 原始数据保持原样，用户升级回新版本后可继续使用。
+///
+/// [detail] 保留原始错误信息，仅用于 Debug 诊断与日志，禁止直接展示给用户。
+class DatabaseVersionException extends AppException {
+  DatabaseVersionException({
+    required this.reason,
+    required this.fileVersion,
+    required this.codeVersion,
+    required String message,
+    String? detail,
+  }) : super(AppErrorType.database, message, detail: detail);
+
+  final DatabaseVersionReason reason;
+
+  /// 数据库文件中记录的版本（`PRAGMA user_version`）。
+  final int fileVersion;
+
+  /// 当前应用代码期望的版本。
+  final int codeVersion;
+
+  @override
+  String toString() =>
+      'DatabaseVersionException(${reason.name}): file=v$fileVersion, '
+      'code=v$codeVersion | $message';
+}
+
 /// 把任意异常转换为面向用户的提示。
 ///
 /// 只有 [AppException] 的 `message` 允许展示给用户；其余异常一律使用兜底文案，

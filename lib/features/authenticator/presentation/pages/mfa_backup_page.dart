@@ -38,8 +38,16 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
     super.dispose();
   }
 
-  Future<bool> _ensureUnlocked(String reason) async {
+  Future<bool> _ensureUnlocked(String reason, {bool forceFresh = false}) async {
     final lockService = ref.read(mfaLockServiceProvider);
+    // 导出全部密钥属于高风险操作：即使会话尚未过期，也要求刚刚验证过。
+    if (forceFresh && !lockService.hasFreshAuthentication) {
+      final result = await lockService.reauthenticate(reason: reason);
+      if (!result.isSuccess && mounted) {
+        showAppSnack(context, result.message ?? '身份验证未通过', isError: true);
+      }
+      return result.isSuccess;
+    }
     if (lockService.isUnlocked) return true;
     final result = await lockService.unlock(reason: reason);
     if (!result.isSuccess && mounted) {
@@ -49,7 +57,9 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
   }
 
   Future<void> _export() async {
-    if (!await _ensureUnlocked('验证身份以导出验证器加密备份')) return;
+    if (!await _ensureUnlocked('验证身份以导出验证器加密备份', forceFresh: true)) {
+      return;
+    }
     if (_password.text.trim().length < 8) {
       setState(() => _error = '备份密码至少 8 位');
       return;

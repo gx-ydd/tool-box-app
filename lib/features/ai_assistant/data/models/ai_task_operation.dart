@@ -108,6 +108,66 @@ class AiTaskOperation {
   bool canExecuteAt(DateTime now) =>
       status == AiOperationStatus.pendingConfirmation && !isExpiredAt(now);
 
+  /// 需要「执行记录版本」快照的操作类型。
+  static const Set<AiOperationType> instanceSnapshotTypes = <AiOperationType>{
+    AiOperationType.updateTask,
+    AiOperationType.deleteTask,
+    AiOperationType.completeTask,
+    AiOperationType.snoozeTask,
+    AiOperationType.createNextTask,
+    AiOperationType.completeAndCreateNext,
+  };
+
+  /// 需要「任务定义版本」快照的操作类型。
+  ///
+  /// 修改整个周期、停止重复、软删除都会改动任务定义，必须同时校验定义版本，
+  /// 否则用户在执行前改了标题/周期/分类，计划会基于旧定义覆盖新数据。
+  static const Set<AiOperationType> definitionSnapshotTypes = <AiOperationType>{
+    AiOperationType.updateTask,
+    AiOperationType.deleteTask,
+    AiOperationType.createNextTask,
+    AiOperationType.completeAndCreateNext,
+  };
+
+  bool get needsInstanceSnapshot => instanceSnapshotTypes.contains(type);
+
+  /// 删除方式为「仅取消本次」时不改动任务定义，无需定义快照。
+  bool get needsDefinitionSnapshot {
+    if (!definitionSnapshotTypes.contains(type)) return false;
+    if (type == AiOperationType.updateTask) {
+      return (requestPayload['scope'] as String?) == 'series';
+    }
+    if (type == AiOperationType.deleteTask) {
+      return ((requestPayload['mode'] as String?) ?? 'cancel') != 'cancel';
+    }
+    return true;
+  }
+
+  /// 计划是否带有执行所需的版本快照。
+  ///
+  /// 历史版本生成的操作计划可能没有快照；这类计划不允许静默跳过校验，
+  /// 必须过期并让用户重新发起。
+  bool get hasRequiredSnapshot {
+    // 批量删除：快照在每条目标上，而不是计划顶层。
+    if (type == AiOperationType.batchDeleteTasks) {
+      final items = requestPayload['items'];
+      if (items is! List || items.isEmpty) return false;
+      for (final item in items) {
+        if (item is! Map) return false;
+        if (item['target_updated_at'] is! int) return false;
+      }
+      return true;
+    }
+    if (needsInstanceSnapshot && requestPayload['target_updated_at'] is! int) {
+      return false;
+    }
+    if (needsDefinitionSnapshot &&
+        requestPayload['target_task_updated_at'] is! int) {
+      return false;
+    }
+    return true;
+  }
+
   /// 任务标题（用于卡片标题）。
   String get title {
     final value = requestPayload['title'];

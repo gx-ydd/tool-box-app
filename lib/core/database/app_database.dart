@@ -4,9 +4,11 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../features/tasks/data/models/builtin_categories.dart';
 import '../constants/app_constants.dart';
+import '../exceptions/app_exception.dart';
 import '../utils/logger_utils.dart';
 import 'schema_v5.dart';
 import 'schema_v6.dart';
+import 'schema_v7.dart';
 
 /// SQLite 数据库访问入口。
 ///
@@ -25,17 +27,26 @@ class AppDatabase {
   /// 打开数据库。
   ///
   /// [factory] 与 [path] 仅用于测试注入（如 `sqflite_common_ffi`）。
+  /// [version] 仅用于测试「版本不兼容」场景，正式运行始终使用
+  /// [AppDatabase.schemaVersion]。
+  ///
+  /// 版本策略（V3.3.1 起）：
+  /// - 升级：逐版本执行迁移脚本，缺脚本立即失败，由 sqflite 事务整体回滚；
+  /// - 降级：**拒绝打开**，绝不删除数据库。用户降级安装旧版本时，
+  ///   必须看到明确提示并保留全部数据，升级回新版本后可继续使用。
   static Future<AppDatabase> open({
     DatabaseFactory? factory,
     String? path,
+    int? version,
   }) async {
     final dbFactory = factory ?? databaseFactory;
     final dbPath = path ?? await _defaultPath();
+    final targetVersion = version ?? schemaVersion;
 
     final database = await dbFactory.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: schemaVersion,
+        version: targetVersion,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
         },
@@ -48,11 +59,26 @@ class AppDatabase {
         onUpgrade: (db, oldVersion, newVersion) async {
           await _migrate(db, oldVersion, newVersion);
         },
-        onDowngrade: onDatabaseDowngradeDelete,
+        onDowngrade: (db, oldVersion, newVersion) async {
+          // 保留原数据库：只抛错，不执行任何删除/重建操作。
+          // sqflite 会在事务中调用本回调，抛错后事务回滚、版本号保持不变。
+          final error = DatabaseVersionException(
+            reason: DatabaseVersionReason.downgrade,
+            fileVersion: oldVersion,
+            codeVersion: newVersion,
+            message:
+                '数据库版本（v$oldVersion）高于当前应用版本（v$newVersion），'
+                '为避免数据丢失已停止打开。请安装最新版本后重试。',
+            detail:
+                'downgrade refused: file=v$oldVersion code=v$newVersion path=$dbPath',
+          );
+          LoggerUtils.e(error.message, error: error);
+          throw error;
+        },
       ),
     );
 
-    LoggerUtils.i('数据库已打开：$dbPath (v$schemaVersion)');
+    LoggerUtils.i('数据库已打开：$dbPath (v$targetVersion)');
     return AppDatabase._(database);
   }
 
@@ -277,6 +303,9 @@ class AppDatabase {
 
     // V3.3.0：知识库首页常用分类。
     await SchemaV6.apply(db);
+
+    // V3.3.1：备份记录补充「部分成功」与通知同步状态（重建 backup_records）。
+    await SchemaV7.apply(db);
   }
 
   /// 资产表结构，建表与迁移共用同一份定义，避免两处漂移。
@@ -352,6 +381,10 @@ class AppDatabase {
   /// 新增版本时：递增 [AppConstants.databaseVersion]，
   /// 并在 `_migrations` 中按 `目标版本号: 脚本` 追加迁移逻辑。
   /// 每个迁移脚本在 sqflite 提供的同一事务中执行，失败会整体回滚。
+  ///
+  /// 缺少迁移脚本时**立即失败**（V3.3.1 起）：早期实现用 `continue` 跳过，
+  /// 会导致 user_version 被错误提升而表结构仍停留在旧版本，
+  /// 后续写入直接报「no such column」，属于不可恢复的数据损坏。
   static Future<void> _migrate(
     Database db,
     int oldVersion,
@@ -360,7 +393,21 @@ class AppDatabase {
     LoggerUtils.i('数据库迁移：v$oldVersion -> v$newVersion');
     for (var version = oldVersion + 1; version <= newVersion; version++) {
       final script = _migrations[version];
-      if (script == null) continue;
+      if (script == null) {
+        final error = DatabaseVersionException(
+          reason: DatabaseVersionReason.missingMigration,
+          fileVersion: oldVersion,
+          codeVersion: newVersion,
+          message:
+              '数据库升级缺少 v$version 的迁移脚本，已停止升级以保护现有数据。'
+              '请安装完整版本后重试，或联系开发者。',
+          detail:
+              'missing migration script for version $version '
+              '(from v$oldVersion to v$newVersion)',
+        );
+        LoggerUtils.e(error.message, error: error);
+        throw error;
+      }
       LoggerUtils.i('执行迁移脚本 v$version');
       await script(db);
     }
@@ -373,6 +420,7 @@ class AppDatabase {
         4: _migrateToV4,
         5: _migrateToV5,
         6: _migrateToV6,
+        7: _migrateToV7,
       };
 
   /// v1 -> v2：新增分类体系、到期时间、任务链与 AI 操作记录。
@@ -633,5 +681,14 @@ class AppDatabase {
   static Future<void> _migrateToV6(Database db) async {
     await SchemaV6.apply(db);
     LoggerUtils.i('数据库已升级到 v6：知识库首页常用分类');
+  }
+
+  /// v6 -> v7：备份记录支持部分成功与通知同步状态。
+  ///
+  /// 只重建 `backup_records` 一张本地记录表（无外键依赖、数据量极小），
+  /// 业务表、任务、资产、知识库、MFA 数据全部不动。
+  static Future<void> _migrateToV7(Database db) async {
+    await SchemaV7.apply(db);
+    LoggerUtils.i('数据库已升级到 v7：备份记录部分成功状态与通知同步字段');
   }
 }

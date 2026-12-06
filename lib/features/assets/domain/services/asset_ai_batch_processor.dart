@@ -44,10 +44,17 @@ class BatchResult {
     required this.error,
     required this.attempts,
     required this.estimatedInputTokens,
+    this.operationId = '',
   });
 
   final String batchId;
   final List<String> rowIds;
+
+  /// 所属识别操作的唯一编号。
+  ///
+  /// 用于证明「不同识别请求的结果不会互相污染」：
+  /// 调用方可以按 operationId 归属结果，取消后新识别也不会拿到旧结果。
+  final String operationId;
 
   /// AI 返回的原始正文（成功时为 JSON 字符串）。
   final String content;
@@ -82,7 +89,8 @@ typedef BatchProgressCallback =
 /// 动态分批处理器。
 ///
 /// 职责：
-/// 1. 根据预算把候选资产行切分为多个批次；
+/// 1. 根据预算把候选资产行切分为多个批次（预算包含 System Prompt、表头、
+///    JSON 输出预留与协议开销）；
 /// 2. 每批保留表头与公共信息，独立 AI 请求；
 /// 3. 不携带其他批次聊天历史；
 /// 4. 默认并发数为 2，支持串行；
@@ -91,6 +99,12 @@ typedef BatchProgressCallback =
 /// 7. 上下文超限自动拆分重试，保留已成功批次；
 /// 8. 限流按 Retry-After 退避；
 /// 9. 单条资产超限时清理无关字段或标记人工复核，不无限拆分。
+///
+/// 状态隔离（V3.3.1）：
+/// - **不保存任何跨请求的实例级结果**，每次 [process] 拥有独立 operationId
+///   与独立的请求/重试预算；
+/// - 递归拆分直接返回 `List<BatchResult>`，左右子批次结果就地合并；
+/// - 取消后不会残留结果，也不影响随后开始的识别请求。
 class AssetAiBatchProcessor {
   AssetAiBatchProcessor({
     required AssetAiClient client,
@@ -99,6 +113,8 @@ class AssetAiBatchProcessor {
     this.maxConcurrency = 2,
     this.maxSplitDepth = 3,
     this.rateLimitBaseDelay = const Duration(seconds: 2),
+    this.maxTotalRequests = 120,
+    this.maxTotalRetries = 20,
   }) : _client = client,
        _budgetService = budgetService;
 
@@ -116,6 +132,22 @@ class AssetAiBatchProcessor {
 
   /// 限流退避基础延迟（默认 2 秒，实际按 Retry-After 调整）。
   final Duration rateLimitBaseDelay;
+
+  /// 单次识别操作允许的最大 AI 请求数（含拆分与重试）。
+  ///
+  /// 防止拆分递归或持续失败导致无限请求。
+  final int maxTotalRequests;
+
+  /// 单次识别操作允许的最大重试次数。
+  final int maxTotalRetries;
+
+  static int _operationSeq = 0;
+
+  /// 生成一次识别操作的唯一编号。
+  static String nextOperationId() {
+    _operationSeq++;
+    return 'ocr-${DateTime.now().millisecondsSinceEpoch}-$_operationSeq';
+  }
 
   /// 规划分批。
   ///
@@ -143,6 +175,9 @@ class AssetAiBatchProcessor {
     final batchSize = _budgetService.computeBatchSize(
       perAssetTokens: perAssetTokens,
       headerTokens: headerEstimate.tokens,
+      // 关键修复：System Prompt 会随每次请求发送，必须计入批次预算，
+      // 否则真实请求会超出模型上下文（尤其在输出字段较多的资产类型下）。
+      systemPromptTokens: systemEstimate.tokens,
     );
 
     // 单条就超限：尝试只发 row_id + 行文本（去掉单元格），仍超限则标记人工复核。
@@ -184,14 +219,25 @@ class AssetAiBatchProcessor {
   ///
   /// [batches] 由 [planBatches] 规划；
   /// [onProgress] 进度回调（可选）；
-  /// [cancelToken] 取消令牌（可选），取消后未完成的批次会被中断。
+  /// [cancelToken] 取消令牌（可选），取消后未完成的批次会被中断；
+  /// [operationId] 本次识别的唯一编号（可选，缺省自动生成）。
+  ///
+  /// 返回值按「来源批次」展开：一个原始批次被拆分后，其所有子批次结果
+  /// 都会出现在返回列表中，不会写入任何实例级暂存字段。
   Future<List<BatchResult>> process({
     required List<BatchRequest> batches,
     BatchProgressCallback? onProgress,
     CancelToken? cancelToken,
+    String? operationId,
   }) async {
     if (batches.isEmpty) return const <BatchResult>[];
 
+    final ctx = _RunContext(
+      operationId: operationId ?? nextOperationId(),
+      cancelToken: cancelToken,
+      maxRequests: maxTotalRequests,
+      maxRetries: maxTotalRetries,
+    );
     final results = <BatchResult>[];
     final total = batches.length;
     var completed = 0;
@@ -207,22 +253,22 @@ class AssetAiBatchProcessor {
           total: total,
           currentBatchId: batch.batchId,
         );
-        final result = await _processWithRecovery(
+        final batchResults = await _processWithRecovery(
           batch: batch,
           depth: 0,
-          cancelToken: cancelToken,
+          ctx: ctx,
         );
-        results.add(result);
-        if (result.isSuccess) {
+        results.addAll(batchResults);
+        if (_allSucceeded(batchResults)) {
           completed++;
-        } else if (result.error?.kind != AssetAiErrorKind.cancelled) {
+        } else if (!_allCancelled(batchResults)) {
           failed++;
         }
       }
     } else {
       // 有限并发：用信号量控制并发数。
       final semaphore = _Semaphore(maxConcurrency);
-      final futures = <Future<BatchResult>>[];
+      final futures = <Future<List<BatchResult>>>[];
       for (final batch in batches) {
         if (_isCancelled(cancelToken)) break;
         futures.add(
@@ -233,21 +279,23 @@ class AssetAiBatchProcessor {
               total: total,
               currentBatchId: batch.batchId,
             );
-            final result = await _processWithRecovery(
+            final batchResults = await _processWithRecovery(
               batch: batch,
               depth: 0,
-              cancelToken: cancelToken,
+              ctx: ctx,
             );
-            if (result.isSuccess) {
+            if (_allSucceeded(batchResults)) {
               completed++;
-            } else if (result.error?.kind != AssetAiErrorKind.cancelled) {
+            } else if (!_allCancelled(batchResults)) {
               failed++;
             }
-            return result;
+            return batchResults;
           }),
         );
       }
-      results.addAll(await Future.wait(futures));
+      for (final group in await Future.wait(futures)) {
+        results.addAll(group);
+      }
     }
 
     onProgress?.call(
@@ -285,6 +333,8 @@ class AssetAiBatchProcessor {
       batches: newBatches,
       onProgress: onProgress,
       cancelToken: cancelToken,
+      // 重试属于同一次识别操作，延续同一个 operationId。
+      operationId: previous.isEmpty ? null : previous.first.operationId,
     );
 
     // 合并：保留成功的旧结果 + 新结果。
@@ -296,27 +346,60 @@ class AssetAiBatchProcessor {
   }
 
   /// 带恢复的单批次处理：上下文超限时拆分重试，限流时退避重试。
-  Future<BatchResult> _processWithRecovery({
+  ///
+  /// 返回列表：未拆分时只有一项；拆分时为左右子批次结果的直接拼接。
+  Future<List<BatchResult>> _processWithRecovery({
     required BatchRequest batch,
     required int depth,
-    required CancelToken? cancelToken,
+    required _RunContext ctx,
   }) async {
-    if (depth > maxSplitDepth) {
+    BatchResult terminal(AssetAiError error, {int attempts = 1}) {
       return BatchResult(
         batchId: batch.batchId,
         rowIds: batch.rowIds,
         content: '',
         reasoningContent: '',
-        error: const AssetAiError(
-          kind: AssetAiErrorKind.contextLengthExceeded,
-          message:
-              '已达到最大拆分深度，仍有批次超过模型上下文容量，'
-              '建议减少单次识别的资产数量或人工复核',
-        ),
-        attempts: depth,
+        error: error,
+        attempts: attempts,
         estimatedInputTokens: 0,
+        operationId: ctx.operationId,
       );
     }
+
+    if (depth > maxSplitDepth) {
+      return <BatchResult>[
+        terminal(
+          const AssetAiError(
+            kind: AssetAiErrorKind.contextLengthExceeded,
+            message:
+                '已达到最大拆分深度，仍有批次超过模型上下文容量，'
+                '建议减少单次识别的资产数量或人工复核',
+          ),
+          attempts: depth,
+        ),
+      ];
+    }
+
+    if (_isCancelled(ctx.cancelToken)) {
+      return <BatchResult>[
+        terminal(
+          const AssetAiError(kind: AssetAiErrorKind.cancelled, message: '已取消'),
+        ),
+      ];
+    }
+
+    // 整个识别操作的请求预算，防止拆分 + 重试造成无限请求。
+    if (ctx.requests >= ctx.maxRequests) {
+      return <BatchResult>[
+        terminal(
+          const AssetAiError(
+            kind: AssetAiErrorKind.contextLengthExceeded,
+            message: '本次识别已达到最大请求数，剩余数据未分析，请减少截图范围后重试',
+          ),
+        ),
+      ];
+    }
+    ctx.requests++;
 
     final systemPrompt = AssetAiPrompts.buildSystemPrompt(
       assetType: batch.assetType,
@@ -335,20 +418,23 @@ class AssetAiBatchProcessor {
       userPayload: batch.tsv,
       maxOutputTokens: _budgetService.config.maxOutputTokens,
       jsonMode: true,
-      cancelToken: cancelToken,
+      cancelToken: ctx.cancelToken,
     );
 
     final error = completion.error;
     if (error == null) {
-      return BatchResult(
-        batchId: batch.batchId,
-        rowIds: batch.rowIds,
-        content: completion.content,
-        reasoningContent: completion.reasoningContent,
-        error: null,
-        attempts: depth + 1,
-        estimatedInputTokens: completion.estimatedInputTokens,
-      );
+      return <BatchResult>[
+        BatchResult(
+          batchId: batch.batchId,
+          rowIds: batch.rowIds,
+          content: completion.content,
+          reasoningContent: completion.reasoningContent,
+          error: null,
+          attempts: depth + 1,
+          estimatedInputTokens: completion.estimatedInputTokens,
+          operationId: ctx.operationId,
+        ),
+      ];
     }
 
     diagnostics?.recordError(
@@ -359,118 +445,140 @@ class AssetAiBatchProcessor {
 
     // 取消错误不重试。
     if (error.kind == AssetAiErrorKind.cancelled) {
-      return BatchResult(
-        batchId: batch.batchId,
-        rowIds: batch.rowIds,
-        content: completion.content,
-        reasoningContent: completion.reasoningContent,
-        error: error,
-        attempts: depth + 1,
-        estimatedInputTokens: completion.estimatedInputTokens,
-      );
+      return <BatchResult>[
+        BatchResult(
+          batchId: batch.batchId,
+          rowIds: batch.rowIds,
+          content: completion.content,
+          reasoningContent: completion.reasoningContent,
+          error: error,
+          attempts: depth + 1,
+          estimatedInputTokens: completion.estimatedInputTokens,
+          operationId: ctx.operationId,
+        ),
+      ];
     }
 
     // 鉴权、余额、404 等不可恢复错误直接返回。
     if (!error.shouldShrinkBatch && !error.shouldBackoffRetry) {
-      return BatchResult(
-        batchId: batch.batchId,
-        rowIds: batch.rowIds,
-        content: completion.content,
-        reasoningContent: completion.reasoningContent,
-        error: error,
-        attempts: depth + 1,
-        estimatedInputTokens: completion.estimatedInputTokens,
-      );
+      return <BatchResult>[
+        BatchResult(
+          batchId: batch.batchId,
+          rowIds: batch.rowIds,
+          content: completion.content,
+          reasoningContent: completion.reasoningContent,
+          error: error,
+          attempts: depth + 1,
+          estimatedInputTokens: completion.estimatedInputTokens,
+          operationId: ctx.operationId,
+        ),
+      ];
     }
 
     // 上下文超限 / 请求体超限 / 输出截断：缩小批次重试。
     if (error.shouldShrinkBatch) {
       // 单条资产已无法再拆：返回错误，标记人工复核。
       if (batch.rowIds.length <= 1) {
-        return BatchResult(
-          batchId: batch.batchId,
-          rowIds: batch.rowIds,
-          content: completion.content,
-          reasoningContent: completion.reasoningContent,
-          error: AssetAiError(
-            kind: error.kind,
-            message:
-                '来源行 ${batch.rowIds.first} 单条数据仍超过模型预算，'
-                '请人工复核该资产或减少截图中的字段',
-            statusCode: error.statusCode,
+        return <BatchResult>[
+          BatchResult(
+            batchId: batch.batchId,
+            rowIds: batch.rowIds,
+            content: completion.content,
+            reasoningContent: completion.reasoningContent,
+            error: AssetAiError(
+              kind: error.kind,
+              message:
+                  '来源行 ${batch.rowIds.first} 单条数据仍超过模型预算，'
+                  '请人工复核该资产或减少截图中的字段',
+              statusCode: error.statusCode,
+            ),
+            attempts: depth + 1,
+            estimatedInputTokens: completion.estimatedInputTokens,
+            operationId: ctx.operationId,
           ),
-          attempts: depth + 1,
-          estimatedInputTokens: completion.estimatedInputTokens,
-        );
+        ];
       }
 
-      // 拆分为两个子批次，递归处理。
+      // 拆分为两个子批次，递归处理；左右结果直接合并返回。
       final mid = batch.rowIds.length ~/ 2;
       final leftIds = batch.rowIds.sublist(0, mid);
       final rightIds = batch.rowIds.sublist(mid);
-      final leftTsv = _rebuildTsv(batch, leftIds);
-      final rightTsv = _rebuildTsv(batch, rightIds);
-
       final leftResult = await _processWithRecovery(
         batch: BatchRequest(
           batchId: '${batch.batchId}a',
           rowIds: leftIds,
-          tsv: leftTsv,
+          tsv: _rebuildTsv(batch, leftIds),
           assetType: batch.assetType,
         ),
         depth: depth + 1,
-        cancelToken: cancelToken,
+        ctx: ctx,
       );
       final rightResult = await _processWithRecovery(
         batch: BatchRequest(
           batchId: '${batch.batchId}b',
           rowIds: rightIds,
-          tsv: rightTsv,
+          tsv: _rebuildTsv(batch, rightIds),
           assetType: batch.assetType,
         ),
         depth: depth + 1,
-        cancelToken: cancelToken,
+        ctx: ctx,
       );
-      // 子批次各自携带自己的 content，调用方需分别解析。
-      // 这里返回一个聚合占位：实际由调用方处理多个子结果。
-      // 为了简化调用方逻辑，我们把两个子结果都放入 results 列表，
-      // 这里返回左结果，右结果通过 _extraSubResults 暂存。
-      _extraSubResults.add(rightResult);
-      return leftResult;
+      return <BatchResult>[...leftResult, ...rightResult];
     }
 
-    // 限流、超时、网络、5xx：退避重试一次。
+    // 限流、超时、网络、5xx：退避重试。
     if (error.shouldBackoffRetry) {
+      if (ctx.retries >= ctx.maxRetries) {
+        return <BatchResult>[
+          BatchResult(
+            batchId: batch.batchId,
+            rowIds: batch.rowIds,
+            content: completion.content,
+            reasoningContent: completion.reasoningContent,
+            error: error,
+            attempts: depth + 1,
+            estimatedInputTokens: completion.estimatedInputTokens,
+            operationId: ctx.operationId,
+          ),
+        ];
+      }
+      ctx.retries++;
       final retryAfter =
           error.retryAfterSeconds ?? rateLimitBaseDelay.inSeconds;
       await Future<void>.delayed(Duration(seconds: retryAfter));
-      return _processWithRecovery(
-        batch: batch,
-        depth: depth + 1,
-        cancelToken: cancelToken,
-      );
+      if (_isCancelled(ctx.cancelToken)) {
+        return <BatchResult>[
+          terminal(
+            const AssetAiError(
+              kind: AssetAiErrorKind.cancelled,
+              message: '已取消',
+            ),
+          ),
+        ];
+      }
+      return _processWithRecovery(batch: batch, depth: depth + 1, ctx: ctx);
     }
 
-    return BatchResult(
-      batchId: batch.batchId,
-      rowIds: batch.rowIds,
-      content: completion.content,
-      reasoningContent: completion.reasoningContent,
-      error: error,
-      attempts: depth + 1,
-      estimatedInputTokens: completion.estimatedInputTokens,
-    );
+    return <BatchResult>[
+      BatchResult(
+        batchId: batch.batchId,
+        rowIds: batch.rowIds,
+        content: completion.content,
+        reasoningContent: completion.reasoningContent,
+        error: error,
+        attempts: depth + 1,
+        estimatedInputTokens: completion.estimatedInputTokens,
+        operationId: ctx.operationId,
+      ),
+    ];
   }
 
-  /// 拆分递归产生的额外子批次结果（调用方需读取并合并）。
-  final List<BatchResult> _extraSubResults = <BatchResult>[];
+  bool _allSucceeded(List<BatchResult> results) =>
+      results.isNotEmpty && results.every((item) => item.isSuccess);
 
-  /// 取出拆分递归产生的额外子批次结果，调用后清空。
-  List<BatchResult> drainExtraSubResults() {
-    final extra = List<BatchResult>.of(_extraSubResults);
-    _extraSubResults.clear();
-    return extra;
-  }
+  bool _allCancelled(List<BatchResult> results) =>
+      results.isNotEmpty &&
+      results.every((item) => item.error?.kind == AssetAiErrorKind.cancelled);
 
   /// 单条资产超限的特殊批次规划：每条一个批次，仅发送 row_id + 行文本。
   List<BatchRequest> _planOversizedBatches({
@@ -521,7 +629,10 @@ class AssetAiBatchProcessor {
     required String headerTsv,
     required List<AssetRowRecord> records,
   }) {
-    final buffer = StringBuffer(headerTsv);
+    // 表头与第一条数据行之间必须有换行：
+    // 早期实现直接 `StringBuffer(headerTsv)` 后 writeln，会把第一条数据
+    // 追加到表头行末尾（row_id 丢失、首行资产被模型误读）。
+    final buffer = StringBuffer('$headerTsv\n');
     for (final record in records) {
       if (record.isHeader || record.filtered) continue;
       if (record.cells.isEmpty) {
@@ -584,6 +695,27 @@ class AssetAiBatchProcessor {
     if (token == null) return false;
     return token.isCancelled;
   }
+}
+
+/// 单次识别操作的运行上下文。
+///
+/// 所有可变状态（请求数、重试数、operationId）都随一次 [process] 创建，
+/// 不挂在处理器实例上，因此两次并发识别互不影响。
+class _RunContext {
+  _RunContext({
+    required this.operationId,
+    required this.cancelToken,
+    required this.maxRequests,
+    required this.maxRetries,
+  });
+
+  final String operationId;
+  final CancelToken? cancelToken;
+  final int maxRequests;
+  final int maxRetries;
+
+  int requests = 0;
+  int retries = 0;
 }
 
 /// 简单的并发信号量。

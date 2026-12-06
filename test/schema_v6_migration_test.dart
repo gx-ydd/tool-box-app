@@ -74,8 +74,8 @@ void main() {
     );
     try {
       final db = database.db;
+      // 版本号随迁移递增；此处只断言「已升到当前最新版本」。
       expect(await db.getVersion(), AppDatabase.schemaVersion);
-      expect(await db.getVersion(), 6);
 
       final tables = await db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
@@ -102,7 +102,7 @@ void main() {
     );
     try {
       final db = database.db;
-      expect(await db.getVersion(), 6);
+      expect(await db.getVersion(), AppDatabase.schemaVersion);
 
       final legacy = await db.query(
         'knowledge_categories',

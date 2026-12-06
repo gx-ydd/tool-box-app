@@ -350,6 +350,15 @@ LIMIT :limit OFFSET :offset;
 
 新增版本步骤：递增版本号 → 在 `_migrations` 中追加脚本 → 更新本文档与 `CHANGELOG.md`。
 
+V3.3.1（v7）只重建 `backup_records` 一张本地记录表：
+
+- 新增 `notification_status`（pending/synced/failed/skipped）、`notification_error`、`result_json`；
+- `status` 约束扩展为 `pending/processing/success/partial_success/failed/cancelled`；
+- 历史记录全部保留，业务表零改动；备份策略清单新增 `knowledge_category_favorites`；
+- 降级安装旧版本会被**拒绝打开**，不再删除数据库。
+
+详见 [V3.3.1_DATABASE_COMPATIBILITY.md](V3.3.1_DATABASE_COMPATIBILITY.md)。
+
 V3.3.0（v6）只新增一张关系表，未改动任何既有表结构：
 
 | 版本 | 新增内容 |

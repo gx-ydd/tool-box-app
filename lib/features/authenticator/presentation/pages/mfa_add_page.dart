@@ -191,6 +191,13 @@ class _MfaAddPageState extends ConsumerState<MfaAddPage> {
         setState(() => _saving = true);
         if (!lockService.isUnlocked) return;
       }
+      // 写入密钥前再次校验会话：弹窗/重复确认期间可能已被锁定或切到后台。
+      if (!lockService.ensureUnlocked()) {
+        if (!mounted) return;
+        setState(() => _saving = false);
+        showAppSnack(context, '验证器已锁定，请重新验证身份', isError: true);
+        return;
+      }
 
       final account = await service.create(
         MfaAccountDraft(

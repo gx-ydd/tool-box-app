@@ -14,6 +14,7 @@ import '../../features/authenticator/presentation/pages/mfa_backup_page.dart';
 import '../../features/authenticator/presentation/pages/mfa_categories_page.dart';
 import '../../features/authenticator/presentation/pages/mfa_edit_page.dart';
 import '../../features/authenticator/presentation/pages/mfa_list_page.dart';
+import '../../core/security/sensitive_area.dart';
 import '../../features/backup/presentation/pages/backup_page.dart';
 import '../../features/home/presentation/pages/pending_tasks_page.dart';
 import '../../features/knowledge_base/data/models/knowledge_query.dart';
@@ -197,7 +198,7 @@ class AppRouter {
         GoRoute(
           path: RoutePath.backup,
           parentNavigatorKey: rootNavigatorKey,
-          builder: (context, state) => const BackupPage(),
+          builder: (context, state) => const SensitiveArea(child: BackupPage()),
         ),
         // ---------------------------------------------------- 知识库
         GoRoute(
@@ -273,34 +274,39 @@ class AppRouter {
         GoRoute(
           path: RoutePath.mfa,
           parentNavigatorKey: rootNavigatorKey,
-          builder: (context, state) => const MfaListPage(),
+          builder: (context, state) =>
+              const SensitiveArea(child: MfaListPage()),
         ),
         GoRoute(
           path: RoutePath.mfaAdd,
           parentNavigatorKey: rootNavigatorKey,
-          builder: (context, state) => const MfaAddPage(),
+          builder: (context, state) => const SensitiveArea(child: MfaAddPage()),
         ),
         GoRoute(
           path: '/mfa/account/:id',
           parentNavigatorKey: rootNavigatorKey,
-          builder: (context, state) =>
-              MfaEditPage(accountId: state.pathParameters['id'] ?? ''),
+          builder: (context, state) => SensitiveArea(
+            child: MfaEditPage(accountId: state.pathParameters['id'] ?? ''),
+          ),
         ),
         GoRoute(
           path: RoutePath.mfaCategories,
           parentNavigatorKey: rootNavigatorKey,
-          builder: (context, state) => const MfaCategoriesPage(),
+          builder: (context, state) =>
+              const SensitiveArea(child: MfaCategoriesPage()),
         ),
         GoRoute(
           path: RoutePath.mfaBackup,
           parentNavigatorKey: rootNavigatorKey,
-          builder: (context, state) => const MfaBackupPage(),
+          builder: (context, state) =>
+              const SensitiveArea(child: MfaBackupPage()),
         ),
         // ---------------------------------------------------- 安全工具
         GoRoute(
           path: RoutePath.passwordGenerator,
           parentNavigatorKey: rootNavigatorKey,
-          builder: (context, state) => const PasswordGeneratorPage(),
+          builder: (context, state) =>
+              const SensitiveArea(child: PasswordGeneratorPage()),
         ),
         GoRoute(
           path: RoutePath.hashTool,

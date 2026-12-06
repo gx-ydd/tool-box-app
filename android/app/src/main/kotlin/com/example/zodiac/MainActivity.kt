@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -26,6 +27,16 @@ import io.flutter.plugin.common.MethodChannel
  */
 class MainActivity : FlutterFragmentActivity() {
     private val channelName = "app.zodiac/system"
+    private val screenChannelName = "app.zodiac/screen"
+
+    /**
+     * 敏感页面是否要求系统级防护。
+     *
+     * Flutter 侧使用引用计数维护（嵌套页面全部退出后才关闭），
+     * 原生侧只记录最终期望状态，并在 onResume 时重新应用，
+     * 避免个别 ROM 在切换任务/恢复前台后清掉窗口标志位。
+     */
+    private var secureRequested = false
 
     private companion object {
         const val TAG = "ZodiacSystemSettings"
@@ -94,6 +105,37 @@ class MainActivity : FlutterFragmentActivity() {
                     result.error("system_settings_error", error.message, null)
                 }
             }
+
+        // 敏感页面系统级防护：Flutter 侧按引用计数决定何时开启/关闭。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, screenChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setSecure" -> {
+                        val secure = call.argument<Boolean>("secure") ?: false
+                        secureRequested = secure
+                        applySecureFlag(secure)
+                        // Android 通过 FLAG_SECURE 同时禁止截屏与最近任务缩略图。
+                        result.success(if (secure) "enabled" else "disabled")
+                    }
+
+                    "isSecure" -> result.success(secureRequested)
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 部分 ROM 在返回前台后会重置窗口标志，这里按期望状态重新应用。
+        applySecureFlag(secureRequested)
+    }
+
+    private fun applySecureFlag(secure: Boolean) {
+        if (secure) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     /**

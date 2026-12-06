@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:dio/dio.dart';
 
 import '../../../../core/exceptions/app_exception.dart';
+import '../../../../core/security/ai_outbound_guard.dart';
 import '../../../../core/utils/logger_utils.dart';
 import '../../../ai_assistant/data/repositories/ai_config_repository.dart';
 import '../../../ai_assistant/domain/openai_client.dart';
@@ -128,6 +129,8 @@ class OpenAiAssetClient implements AssetAiClient {
               ? const <String, dynamic>{'type': 'json_object'}
               : null,
           cancelToken: cancelToken,
+          // OCR 文本属于系统业务数据：命中凭证时只脱敏，不阻断整批识别。
+          userRoleOrigin: AiOutboundOrigin.businessData,
         );
 
         // 输出被 finish_reason=length 截断。

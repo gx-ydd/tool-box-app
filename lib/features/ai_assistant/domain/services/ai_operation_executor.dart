@@ -148,7 +148,7 @@ class AiOperationExecutor {
     if (instance == null) {
       throw const AppException(AppErrorType.validation, '任务已不存在，请重新查询');
     }
-    _assertUnchanged(instance, payload);
+    _assertInstanceUnchanged(instance, payload);
 
     final changes = payload['changes'];
     if (changes is! Map<String, dynamic>) {
@@ -177,6 +177,9 @@ class AiOperationExecutor {
     if (definition == null) {
       throw const AppException(AppErrorType.validation, '任务定义不存在');
     }
+    // 修改整个周期会覆盖任务定义，必须同时校验定义版本。
+    _assertDefinitionUnchanged(definition, payload);
+
     final repeatType = changes.containsKey('repeat_type')
         ? RepeatType.fromWire(changes['repeat_type'] as String?)
         : definition.repeatType;
@@ -215,12 +218,20 @@ class AiOperationExecutor {
     if (instance == null) {
       throw const AppException(AppErrorType.validation, '任务已不存在，请重新查询');
     }
-    _assertUnchanged(instance, payload);
+    _assertInstanceUnchanged(instance, payload);
     final mode = (payload['mode'] as String?) ?? 'cancel';
 
     if (mode == 'stop_repeat') {
+      _assertDefinitionUnchanged(
+        await _requireDefinition(instance.taskId),
+        payload,
+      );
       await _taskService.stopRepeat(instance.taskId);
     } else if (mode == 'soft_delete') {
+      _assertDefinitionUnchanged(
+        await _requireDefinition(instance.taskId),
+        payload,
+      );
       await _taskService.deleteTask(instance.taskId);
     } else {
       await _taskService.cancelInstance(instance.id);
@@ -241,7 +252,7 @@ class AiOperationExecutor {
     if (instance == null) {
       throw const AppException(AppErrorType.validation, '任务已不存在，请重新查询');
     }
-    _assertUnchanged(instance, payload);
+    _assertInstanceUnchanged(instance, payload);
     await _taskService.completeInstance(instance.id);
     _changeNotifier.notify(
       TaskChangeType.taskCompleted,
@@ -258,7 +269,7 @@ class AiOperationExecutor {
     if (instance == null) {
       throw const AppException(AppErrorType.validation, '任务已不存在，请重新查询');
     }
-    _assertUnchanged(instance, payload);
+    _assertInstanceUnchanged(instance, payload);
     final option = SnoozeOption.values.firstWhere(
       (item) => item.name == payload['option'],
       orElse: () => SnoozeOption.tenMinutes,
@@ -283,7 +294,13 @@ class AiOperationExecutor {
     if (instance == null) {
       throw const AppException(AppErrorType.validation, '任务已不存在，请重新查询');
     }
-    _assertUnchanged(instance, payload);
+    _assertInstanceUnchanged(instance, payload);
+    // 「生成下次待办」会读取任务定义的重复规则与提醒策略，需校验定义版本。
+    final definition = await _repository.findDefinition(instance.taskId);
+    if (definition == null) {
+      throw const AppException(AppErrorType.validation, '任务定义不存在或已被删除');
+    }
+    _assertDefinitionUnchanged(definition, payload);
     final reminder = _parseNullableTime(payload['reminder_at']);
     if (reminder == null) {
       throw const AppException(AppErrorType.validation, '缺少下一次提醒时间');
@@ -432,6 +449,7 @@ class AiOperationExecutor {
     final now = DateTime.now();
 
     // 事务外读取全部目标与任务定义，避免事务内嵌套查询。
+    // 每个目标都必须校验各自的版本，不能只校验第一条。
     final targets = <({TaskInstance instance, TaskDefinition? definition})>[];
     for (final item in raw) {
       if (item is! Map<String, dynamic>) continue;
@@ -439,9 +457,16 @@ class AiOperationExecutor {
       if (instanceId == null) continue;
       final instance = await _repository.findInstance(instanceId);
       if (instance == null || !instance.isOpen) continue;
+      _assertInstanceUnchanged(instance, item);
       final definition = mode == 'soft_delete'
           ? await _repository.findDefinition(instance.taskId)
           : null;
+      if (mode == 'soft_delete') {
+        if (definition == null) {
+          throw const AppException(AppErrorType.validation, '任务定义不存在或已被删除');
+        }
+        _assertDefinitionUnchanged(definition, item);
+      }
       targets.add((instance: instance, definition: definition));
     }
     if (targets.isEmpty) {
@@ -496,17 +521,57 @@ class AiOperationExecutor {
 
   // ------------------------------------------------------------ 工具
 
-  /// 校验任务数据在准备计划之后是否被其他页面修改。
+  /// 读取任务定义；不存在时抛出明确错误。
+  Future<TaskDefinition> _requireDefinition(String taskId) async {
+    final definition = await _repository.findDefinition(taskId);
+    if (definition == null) {
+      throw const AppException(AppErrorType.validation, '任务定义不存在或已被删除');
+    }
+    return definition;
+  }
+
+  /// 校验任务执行记录在准备计划之后是否被修改。
   ///
-  /// 计划保存的是准备时刻的 `updated_at`（毫秒时间戳），
-  /// 与数据库中的当前值比较，避免用户在确认前修改过任务后仍执行旧计划。
-  void _assertUnchanged(TaskInstance instance, Map<String, dynamic> payload) {
+  /// 计划保存的是准备时刻的 `updated_at`（毫秒时间戳），与数据库当前值比较。
+  ///
+  /// 关键修复（V3.3.1）：**缺少快照时不再静默跳过**。
+  /// 旧实现 `if (snapshot is! int) return;` 等于对旧计划完全放弃并发校验，
+  /// 现在直接拒绝并提示重新查询，由操作计划服务统一把这类计划标记为过期。
+  void _assertInstanceUnchanged(
+    TaskInstance instance,
+    Map<String, dynamic> payload,
+  ) {
     final snapshot = payload['target_updated_at'];
-    if (snapshot is! int) return;
+    if (snapshot is! int) {
+      throw const AppException(
+        AppErrorType.validation,
+        '操作计划缺少任务版本信息（可能由旧版本生成），请重新让 AI 查询任务后再确认',
+      );
+    }
     if (DateTimeUtils.toUtcMs(instance.updatedAt) != snapshot) {
       throw const AppException(
         AppErrorType.validation,
         '任务数据已发生变化，请重新查询后再确认操作',
+      );
+    }
+  }
+
+  /// 校验任务定义（标题、周期、分类、到期时间）在准备计划之后是否被修改。
+  void _assertDefinitionUnchanged(
+    TaskDefinition definition,
+    Map<String, dynamic> payload,
+  ) {
+    final snapshot = payload['target_task_updated_at'];
+    if (snapshot is! int) {
+      throw const AppException(
+        AppErrorType.validation,
+        '操作计划缺少任务定义版本信息，请重新让 AI 查询任务后再确认',
+      );
+    }
+    if (DateTimeUtils.toUtcMs(definition.updatedAt) != snapshot) {
+      throw const AppException(
+        AppErrorType.validation,
+        '任务定义已被修改（标题、周期或分类可能变化），请重新查询后再确认操作',
       );
     }
   }

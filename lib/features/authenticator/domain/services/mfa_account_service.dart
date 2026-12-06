@@ -17,6 +17,7 @@ class MfaRepairReport {
   const MfaRepairReport({
     this.markedMissing = const <String>[],
     this.promoted = const <String>[],
+    this.recovered = const <String>[],
     this.removed = const <String>[],
     this.failed = const <String>[],
   });
@@ -27,6 +28,9 @@ class MfaRepairReport {
   /// pending 状态补完成为 active 的账号 ID。
   final List<String> promoted;
 
+  /// 轮换引用丢失、回退到历史密钥后恢复可用的账号 ID。
+  final List<String> recovered;
+
   /// 完成删除清理的账号 ID。
   final List<String> removed;
 
@@ -36,6 +40,7 @@ class MfaRepairReport {
   bool get hasIssues =>
       markedMissing.isNotEmpty ||
       promoted.isNotEmpty ||
+      recovered.isNotEmpty ||
       removed.isNotEmpty ||
       failed.isNotEmpty;
 }
@@ -116,6 +121,16 @@ class MfaAccountService {
 
   Future<int> count() => _accountDao.countAll();
 
+  /// 校验草稿参数但不写库。
+  ///
+  /// 备份恢复前先做统一预校验，避免部分账号因密钥格式错误产生
+  /// 「元数据已写入、密钥不可用」的中间态。
+  void validateDraft(MfaAccountDraft draft) {
+    _validateSecret(draft.secret);
+    _validateAccountName(draft.accountName);
+    _validateOtpParams(draft.digits, draft.periodSeconds);
+  }
+
   /// 新增账号。
   Future<MfaAccount> create(MfaAccountDraft draft) async {
     final normalizedSecret = _validateSecret(draft.secret);
@@ -164,8 +179,14 @@ class MfaAccountService {
       return active;
     } on Object catch (error) {
       // 补偿：清理可能已写入的密钥与元数据，避免留下 pending 残影。
-      await _secretStore.delete(id);
-      await _accountDao.delete(id);
+      // 两步都允许失败（例如安全存储不可用），但必须都尝试，
+      // 否则会留下「有元数据没有密钥」的孤立账号。
+      await _safeDelete(MfaSecretStore.keyOf(id));
+      try {
+        await _accountDao.delete(id);
+      } on Object catch (cleanupError) {
+        LoggerUtils.w('回滚 MFA 元数据失败：$cleanupError');
+      }
       LoggerUtils.w('新增 MFA 账号失败，已回滚：$error');
       if (error is AppException) rethrow;
       throw const AppException(AppErrorType.unknown, '保存验证器密钥失败，请检查系统安全存储后重试');
@@ -209,6 +230,17 @@ class MfaAccountService {
   }
 
   /// 重新录入密钥（换手机、密钥错误等场景）。
+  ///
+  /// V3.3.1 起改为**分阶段可恢复**替换，避免「新密钥写入成功但元数据更新失败」
+  /// 造成新密钥配旧算法参数（验证码永久错误）：
+  ///
+  /// 1. 校验解锁会话、新密钥格式与 OTP 参数；
+  /// 2. 用新密钥试算一次验证码，确认参数自洽；
+  /// 3. 写入临时引用 `.pending` 并校验可读；
+  /// 4. 转正到轮换引用 `.r{时间戳}` 并校验可读；
+  /// 5. 单次更新元数据（`secret_ref` 与算法参数同时生效）；
+  /// 6. 成功后清理临时引用与旧引用；清理失败只记录，由启动自检兜底；
+  /// 7. 任何一步失败都删除新引用，旧密钥与旧参数保持可用。
   Future<MfaAccount> replaceSecret({
     required MfaAccount account,
     required String secret,
@@ -216,17 +248,93 @@ class MfaAccountService {
     required int digits,
     required int periodSeconds,
   }) async {
+    if (!_lockService.ensureUnlocked()) {
+      throw const AppException(AppErrorType.unauthorized, '验证器已锁定，请先验证身份');
+    }
     final normalizedSecret = _validateSecret(secret);
     _validateOtpParams(digits, periodSeconds);
-    await _secretStore.write(account.id, normalizedSecret);
+
+    // 参数与新密钥必须能算出一个合法验证码，否则不允许写入。
+    try {
+      _totpService.generateWindow(
+        secret: normalizedSecret,
+        algorithm: algorithm,
+        digits: digits,
+        periodSeconds: periodSeconds,
+      );
+    } on AppException {
+      rethrow;
+    } on Object catch (error) {
+      LoggerUtils.w('新密钥试算失败：$error');
+      throw const AppException(AppErrorType.validation, '新密钥与所选参数不匹配，请检查后重试');
+    }
+
+    final previousRef = MfaSecretStore.resolveRef(
+      account.id,
+      account.secretRef,
+    );
+    final pendingRef = MfaSecretStore.pendingKeyOf(account.id);
+    final rotatedRef = MfaSecretStore.rotatedKeyOf(account.id, DateTime.now());
+
+    // 阶段 1：写临时引用。
+    try {
+      await _secretStore.writeRef(pendingRef, normalizedSecret);
+      if (!await _secretStore.existsRef(pendingRef)) {
+        throw const AppException(AppErrorType.unknown, '临时密钥写入后校验失败');
+      }
+    } on Object catch (error) {
+      await _safeDelete(pendingRef);
+      LoggerUtils.w('更换 MFA 密钥失败（临时引用阶段）：$error');
+      if (error is AppException) rethrow;
+      throw const AppException(
+        AppErrorType.unknown,
+        '保存新密钥失败，原密钥保持不变，请检查系统安全存储后重试',
+      );
+    }
+
+    // 阶段 2：转正为正式轮换引用。
+    try {
+      await _secretStore.writeRef(rotatedRef, normalizedSecret);
+      if (!await _secretStore.existsRef(rotatedRef)) {
+        throw const AppException(AppErrorType.unknown, '新密钥写入后校验失败');
+      }
+    } on Object catch (error) {
+      await _safeDelete(rotatedRef);
+      await _safeDelete(pendingRef);
+      LoggerUtils.w('更换 MFA 密钥失败（正式引用阶段）：$error');
+      if (error is AppException) rethrow;
+      throw const AppException(
+        AppErrorType.unknown,
+        '保存新密钥失败，原密钥保持不变，请检查系统安全存储后重试',
+      );
+    }
+
+    // 阶段 3：元数据提交（引用与算法参数在同一行更新，天然原子）。
     final updated = account.copyWith(
+      secretRef: rotatedRef,
       algorithm: algorithm,
       digits: digits,
       periodSeconds: periodSeconds,
       storageStatus: MfaStorageStatus.active,
       updatedAt: DateTime.now(),
     );
-    await _accountDao.update(updated);
+    try {
+      await _accountDao.update(updated);
+    } on Object catch (error) {
+      await _safeDelete(rotatedRef);
+      await _safeDelete(pendingRef);
+      LoggerUtils.w('更换 MFA 密钥失败（元数据阶段）：$error');
+      throw const AppException(
+        AppErrorType.unknown,
+        '更新账号参数失败，原密钥与旧参数仍然可用，请重试',
+      );
+    }
+
+    // 阶段 4：清理。失败不影响一致性，启动自检会重试。
+    await _safeDelete(pendingRef);
+    if (previousRef != rotatedRef) {
+      await _safeDelete(previousRef);
+    }
     return updated;
   }
 
@@ -237,7 +345,14 @@ class MfaAccountService {
       MfaStorageStatus.deleting,
     );
     try {
-      await _secretStore.delete(account.id);
+      final ref = MfaSecretStore.resolveRef(account.id, account.secretRef);
+      await _secretStore.deleteRef(ref);
+      // 轮换残留与未提交的临时引用一并清理。
+      await _safeDelete(MfaSecretStore.pendingKeyOf(account.id));
+      final legacyRef = MfaSecretStore.legacyKeyOf(account.id);
+      if (ref != legacyRef) {
+        await _safeDelete(legacyRef);
+      }
       await _relationDao.deleteByAccount(account.id);
       await _accountDao.delete(account.id);
     } on Object catch (error) {
@@ -257,7 +372,9 @@ class MfaAccountService {
         '该账号的本地密钥缺失，无法生成验证码，请重新录入或从加密备份恢复',
       );
     }
-    final secret = await _secretStore.read(account.id);
+    final secret = await _secretStore.readRef(
+      MfaSecretStore.resolveRef(account.id, account.secretRef),
+    );
     final window = _totpService.generateWindow(
       secret: secret,
       algorithm: account.algorithm,
@@ -286,7 +403,9 @@ class MfaAccountService {
         continue;
       }
       try {
-        final stored = await _secretStore.read(account.id);
+        final stored = await _secretStore.readRef(
+          MfaSecretStore.resolveRef(account.id, account.secretRef),
+        );
         if (stored.replaceAll(RegExp(r'[\s\-=]'), '').toUpperCase() == target) {
           return account;
         }
@@ -316,16 +435,44 @@ class MfaAccountService {
   /// App 启动自检：修复跨存储不一致状态。
   ///
   /// 不删除可能仍有效的密钥：只有 `deleting` 状态才会完成删除。
+  ///
+  /// V3.3.1 增加三类恢复动作：
+  /// - 清理未提交的 `.pending` 临时密钥（更换密钥中途异常退出）；
+  /// - 轮换引用丢失但历史键仍存在时回退到历史键，避免误判「密钥缺失」；
+  /// - 清理已切换到轮换引用后残留的历史键（旧密钥清理失败的重试）。
   Future<MfaRepairReport> repairOnStartup() async {
     final pending = <String>[];
     final promoted = <String>[];
+    final recovered = <String>[];
     final removed = <String>[];
     final failed = <String>[];
     final missing = <String>[];
 
     final accounts = await _accountDao.listAll();
     for (final account in accounts) {
-      final exists = await _secretStore.exists(account.id);
+      final legacyRef = MfaSecretStore.legacyKeyOf(account.id);
+      var ref = MfaSecretStore.resolveRef(account.id, account.secretRef);
+
+      // 未提交的临时密钥一律丢弃：提交永远先改元数据，见 replaceSecret。
+      await _safeDelete(MfaSecretStore.pendingKeyOf(account.id));
+
+      var exists = await _secretStore.existsRef(ref);
+      if (!exists && ref != legacyRef) {
+        // 轮换引用丢失（如安全存储恢复不完整）但历史键仍在：回退而不是判缺失。
+        if (await _secretStore.existsRef(legacyRef)) {
+          ref = legacyRef;
+          exists = true;
+          await _accountDao.update(
+            account.copyWith(
+              secretRef: legacyRef,
+              storageStatus: MfaStorageStatus.active,
+              updatedAt: DateTime.now(),
+            ),
+          );
+          recovered.add(account.id);
+        }
+      }
+
       switch (account.storageStatus) {
         case MfaStorageStatus.pending:
           pending.add(account.id);
@@ -340,7 +487,9 @@ class MfaAccountService {
           }
         case MfaStorageStatus.deleting:
           try {
-            await _secretStore.delete(account.id);
+            await _secretStore.deleteRef(ref);
+            await _safeDelete(MfaSecretStore.pendingKeyOf(account.id));
+            if (ref != legacyRef) await _safeDelete(legacyRef);
             await _relationDao.deleteByAccount(account.id);
             await _accountDao.delete(account.id);
             removed.add(account.id);
@@ -364,17 +513,35 @@ class MfaAccountService {
             promoted.add(account.id);
           }
       }
+
+      // 已使用轮换引用且可用时，历史键属于旧密钥残留。
+      if (exists && ref != legacyRef) {
+        await _safeDelete(legacyRef);
+      }
     }
 
-    if (missing.isNotEmpty || failed.isNotEmpty) {
-      LoggerUtils.w('MFA 自检：密钥缺失 ${missing.length} 个，异常 ${failed.length} 个');
+    if (missing.isNotEmpty || failed.isNotEmpty || recovered.isNotEmpty) {
+      LoggerUtils.w(
+        'MFA 自检：密钥缺失 ${missing.length} 个，异常 ${failed.length} 个，'
+        '回退恢复 ${recovered.length} 个',
+      );
     }
     return MfaRepairReport(
       markedMissing: missing,
       promoted: promoted,
+      recovered: recovered,
       removed: removed,
       failed: failed,
     );
+  }
+
+  /// 清理安全存储引用；失败只记录，不阻塞业务（启动自检会重试）。
+  Future<void> _safeDelete(String secretRef) async {
+    try {
+      await _secretStore.deleteRef(secretRef);
+    } on Object {
+      LoggerUtils.w('清理 MFA 密钥引用失败');
+    }
   }
 
   /// 关联资产（仅保存内部 ID）。

@@ -86,21 +86,22 @@ class EncryptionService {
   static const int _tagBytes = 16;
 
   /// 加密明文；[aad] 参与认证，解密时必须提供完全一致的内容。
+  ///
+  /// [iterations] 仅用于测试与历史格式兼容，正式路径始终使用
+  /// [AppConstants.backupKdfIterationsCurrent]。
   EncryptedPayload encrypt({
     required List<int> plaintext,
     required String password,
     List<int> aad = const <int>[],
+    int? iterations,
   }) {
     if (password.isEmpty) {
       throw const AppException(AppErrorType.validation, '备份密码不能为空');
     }
     final salt = _randomBytes(_saltBytes);
     final nonce = _randomBytes(_nonceBytes);
-    final key = deriveKey(
-      password: password,
-      salt: salt,
-      iterations: AppConstants.backupKdfIterations,
-    );
+    final rounds = iterations ?? AppConstants.backupKdfIterationsCurrent;
+    final key = deriveKey(password: password, salt: salt, iterations: rounds);
 
     final cipher = pc.GCMBlockCipher(pc.AESEngine())
       ..init(
@@ -118,7 +119,7 @@ class EncryptionService {
 
     return EncryptedPayload(
       header: EncryptionHeader(
-        iterations: AppConstants.backupKdfIterations,
+        iterations: rounds,
         saltBase64: base64Encode(salt),
         nonceBase64: base64Encode(nonce),
       ),
@@ -140,7 +141,9 @@ class EncryptionService {
         '不支持的加密算法，请使用本应用的新版本打开该文件',
       );
     }
-    if (header.iterations <= 0 ||
+    // 参数边界：过低是弱参数，过高会被恶意文件用来制造长时间计算（DoS）。
+    // 旧备份的 120000 次必须仍在可接受区间内。
+    if (header.iterations < AppConstants.backupKdfMinIterations ||
         header.iterations > AppConstants.backupKdfMaxIterations) {
       throw const AppException(
         AppErrorType.validation,
@@ -152,8 +155,13 @@ class EncryptionService {
       final nonce = base64Decode(header.nonceBase64);
       final ciphertext = base64Decode(payload.ciphertextBase64);
       final tag = base64Decode(payload.tagBase64);
-      if (nonce.length != _nonceBytes || tag.length != _tagBytes) {
+      if (salt.length != _saltBytes ||
+          nonce.length != _nonceBytes ||
+          tag.length != _tagBytes) {
         throw const FormatException('加密参数长度不正确');
+      }
+      if (ciphertext.isEmpty) {
+        throw const FormatException('密文为空');
       }
       final key = deriveKey(
         password: password,

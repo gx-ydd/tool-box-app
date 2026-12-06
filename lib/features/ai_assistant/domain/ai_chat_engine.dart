@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/exceptions/app_exception.dart';
+import '../../../core/security/ai_outbound_guard.dart';
 import '../../../core/utils/logger_utils.dart';
 import '../data/models/ai_config.dart';
 import 'ai_tool_registry.dart';
@@ -115,11 +116,14 @@ class AiChatEngine {
         for (final call in response.toolCalls) {
           onToolCall?.call(call.name);
           final result = await _toolRegistry.execute(call.name, call.arguments);
+          // 工具结果可能包含知识库正文或业务字段：进入对话历史前先脱敏，
+          // 避免凭证随后续轮次再次发往模型。
+          final safeResult = AiOutboundGuard.sanitizeJsonString(result);
           conversation.add(<String, dynamic>{
             'role': 'tool',
             'tool_call_id': call.id,
             'name': call.name,
-            'content': result,
+            'content': safeResult,
           });
         }
       }
@@ -141,7 +145,10 @@ class AiChatEngine {
   Future<String> _withLocalContext(String systemPrompt) async {
     try {
       final context = await _queryService.buildContextSummary();
-      return '$systemPrompt\n\n$context';
+      // 本地业务摘要进入 System Prompt 前脱敏：任务标题/描述可能被用户
+      // 粘贴过密钥，不能因为「不是用户当前输入」就跳过检查。
+      final safeContext = AiOutboundGuard.sanitizeBusinessData(context);
+      return '$systemPrompt\n\n$safeContext';
     } on Object catch (error) {
       LoggerUtils.w('构建本地任务上下文失败：$error');
       return systemPrompt;

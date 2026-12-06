@@ -160,7 +160,10 @@ class AiOperationValidator {
       'scope': scope,
       'changes': changes,
       'before': before,
+      // 执行记录版本：防止确认前用户修改了这条记录。
       'target_updated_at': instance.updatedAt.millisecondsSinceEpoch,
+      // 任务定义版本：scope=series 会改动定义，必须同时校验。
+      'target_task_updated_at': definition.updatedAt.millisecondsSinceEpoch,
     };
   }
 
@@ -179,6 +182,8 @@ class AiOperationValidator {
       'recurring': definition.isRecurring,
       'mode': mode,
       'target_updated_at': instance.updatedAt.millisecondsSinceEpoch,
+      // stop_repeat / soft_delete 会改动任务定义，需要定义版本校验。
+      'target_task_updated_at': definition.updatedAt.millisecondsSinceEpoch,
     };
   }
 
@@ -268,6 +273,9 @@ class AiOperationValidator {
       'advance_reminder_days': _optionalInt(args['advance_reminder_days']),
       'complete_source': completeSource,
       'target_updated_at': instance.updatedAt.millisecondsSinceEpoch,
+      'target_task_updated_at': (await _requireDefinition(
+        instance.taskId,
+      )).updatedAt.millisecondsSinceEpoch,
     };
   }
 
@@ -315,10 +323,16 @@ class AiOperationValidator {
       if (value is! String || value.trim().isEmpty) continue;
       final instance = await _repository.findInstance(value.trim());
       if (instance == null) continue;
+      final definition = await _repository.findDefinition(instance.taskId);
       items.add(<String, dynamic>{
         'instance_id': instance.id,
         'title': instance.titleSnapshot,
         'reminder_text': DateTimeUtils.formatDateTime(instance.reminderAt),
+        // 批量操作必须逐个目标校验版本，不能只看第一条。
+        'target_updated_at': instance.updatedAt.millisecondsSinceEpoch,
+        'target_task_updated_at':
+            definition?.updatedAt.millisecondsSinceEpoch ??
+            instance.updatedAt.millisecondsSinceEpoch,
       });
     }
     if (items.isEmpty) {

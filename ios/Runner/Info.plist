@@ -32,6 +32,8 @@
 	<string>用于选择资产控制台截图，并在本机离线完成文字识别</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>用于保存裁剪后的资产截图</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>用于解锁虚拟验证器并生成动态验证码；生物识别只在本机进行，不会上传任何数据</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

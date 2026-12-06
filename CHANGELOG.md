@@ -34,10 +34,65 @@
   两个下拉不溢出；已做反向验证（移除修复后测试确实失败）。
 - `dart format` 267 文件；`dart analyze` 0 问题；`flutter test` **430 用例全部通过**。
 
-## [3.3.1] - 2026-12-05
+## [3.3.1] - 2026-12-06
 
-版本名称：应用体积及存储空间专项优化。详细数据与结论见
-[APP_SIZE_OPTIMIZATION_REPORT.md](APP_SIZE_OPTIMIZATION_REPORT.md)。
+版本名称：数据安全及核心缺陷修复（含此前的应用体积与存储空间优化）。
+不新增业务功能，不更换技术栈，全部改动以「不丢数据、不泄凭证、不谎报成功」为目标。
+逐项证据与验证结果见
+[V3.3.1_FIX_REPORT.md](V3.3.1_FIX_REPORT.md)、
+[V3.3.1_SECURITY_REPORT.md](V3.3.1_SECURITY_REPORT.md)、
+[V3.3.1_REGRESSION_REPORT.md](V3.3.1_REGRESSION_REPORT.md)、
+[V3.3.1_DATABASE_COMPATIBILITY.md](V3.3.1_DATABASE_COMPATIBILITY.md)。
+
+### 安全与数据一致性修复
+
+- **数据库降级不再删库**：移除 `onDowngrade: onDatabaseDowngradeDelete`，改为拒绝打开
+  高版本数据库并保留全部数据与版本号；界面显示可理解的版本提示，原始错误只进日志。
+- **AI 出站凭证保护**：新增 `AiOutboundGuard`，统一检查聊天输入、历史消息、System Prompt、
+  OCR 业务数据、知识库查询结果与工具返回值。识别 otpauth 链接、MFA 密钥、API Key、
+  Authorization 头、JWT、私钥与动态验证码；用户输入命中明确凭证时阻止发送，
+  业务数据只脱敏不阻断；日志同步脱敏且只输出类型与数量。
+- **MFA 空闲锁定改为主动生效**：新增空闲定时器与会话代际（generation），
+  超时无需再次进入页面即锁定；验证码自动刷新不再续期；锁定后立即停止刷新、
+  清理密钥与验证码缓存；验证期间被锁定/切后台时旧验证结果作废；
+  回到前台重新确认会话；密钥读取前后都校验会话。
+- **MFA 密钥替换一致性**：改为「临时引用 → 轮换引用 → 元数据提交 → 清理旧引用」四阶段，
+  任一步失败都保留旧密钥与旧参数；历史键名 `mfa.secret.v1.{accountId}` 完全兼容，
+  启动自检可清理 `.pending` 残留、回退丢失的轮换引用。
+- **业务备份恢复可靠性**：恢复前完成版本/结构/字段/附件路径/大小/SHA256 预检查；
+  数据库写入改为单事务，唯一约束、外键、非法字段等失败整体回滚；
+  附件先落临时目录并逐个校验后提交；状态区分 `success` / `partial_success` / `failed`，
+  通知同步结果单独记录；恢复后重建 FTS 索引，不导入旧设备索引；
+  备份清单补上遗漏的 `knowledge_category_favorites` 并建立显式备份策略清单与完整性测试。
+- **MFA 备份与加密参数**：导出前强制重新验证身份（不依赖未过期的普通会话）；
+  恢复改为「先全量预校验，再逐条写入」，非法条目不再产生孤立密钥；
+  收藏状态失败只记警告；PBKDF2 迭代次数由 120000 提升到 600000，
+  旧备份仍按文件头记录的原参数解密；新增 salt/nonce/tag 长度与迭代次数上下限校验。
+- **OCR 分批状态隔离**：删除实例级 `_extraSubResults` 与 `drainExtraSubResults()`，
+  递归拆分直接返回结果列表；每次识别拥有独立 `operationId` 与请求/重试预算；
+  批次预算纳入 System Prompt，修复「表头与首条数据行拼接」导致首行资产丢失的真实缺陷。
+- **数据库迁移防护**：缺失迁移脚本时立即抛错，不再 `continue` 跳过并错误提升
+  `user_version`；新增 v1/v3/v6 升级、缺脚本、降级、升级库与全新库结构一致性测试。
+- **AI 操作计划并发保护**：单次修改校验执行记录版本，周期修改/删除校验任务定义版本，
+  批量删除逐个目标校验；缺少快照的旧计划直接过期（不再静默跳过校验）；
+  用条件更新原子抢占计划，同一计划并发确认只执行一次；恢复备份时旧计划统一置为过期。
+- **敏感页面与系统备份**：新增 `SensitiveArea` + `ScreenProtectionService`（引用计数），
+  Android 通过 `FLAG_SECURE` 禁止截屏与最近任务缩略图，嵌套页面全部退出后才解除；
+  Android 关闭系统备份并新增 Android 12+ 数据提取规则；iOS 补充 `NSFaceIDUsageDescription`，
+  后台增加隐私遮挡（并明确 iOS 无法禁止用户主动截图）。
+- **全局异常与日志安全**：安装 `FlutterError.onError`、`PlatformDispatcher.onError`，
+  Release 下用可读占位替换 ErrorWidget；日志统一脱敏，Release 保留 Warning/Error
+  以保证故障可诊断，界面只展示业务可读错误。
+
+### 数据库
+
+- schema `6` → `7`：仅重建 `backup_records` 一张本地记录表，新增
+  `notification_status` / `notification_error` / `result_json` 并把 `status` 约束扩展为
+  含 `partial_success`；历史记录全部保留，业务表不动。
+
+### 应用体积及存储空间专项优化
+
+详细数据与结论见 [APP_SIZE_OPTIMIZATION_REPORT.md](APP_SIZE_OPTIMIZATION_REPORT.md)。
 
 ### 新增
 

@@ -2,6 +2,10 @@
 include: package:flutter_lints/flutter.yaml
 
 analyzer:
+  exclude:
+    # 审计快照是「历史源码副本」，不属于本项目构建范围；
+    # 若纳入分析会产生大量与当前代码无关的重复错误。
+    - audit_v3.3.0/**
   errors:
     # 核心业务代码必须显式处理空安全，避免把潜在崩溃降级为警告。
     invalid_annotation_target: ignore

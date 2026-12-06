@@ -256,7 +256,7 @@ chore: 工程维护
 | --- | --- | --- |
 | 状态管理 | `flutter_riverpod` 3.x，统一 `Notifier` + 不可变状态类 | 不使用 `StateProvider`/`ChangeNotifierProvider` |
 | 路由 | `go_router` 18.x，`StatefulShellRoute.indexedStack` 三 Tab（待办/工作/知识库） | 路径常量在 `route_path.dart`，Tab 标识在 `app_tab.dart` |
-| 数据库 | `sqflite`，`AppDatabase` 统一建表/迁移/外键 | 当前 schema v6（V3.3.0，新增知识库首页常用分类），见 `DATABASE.md` 与 `DATABASE_ERD.md` |
+| 数据库 | `sqflite`，`AppDatabase` 统一建表/迁移/外键 | 当前 schema v7（V3.3.1，重建 `backup_records`：部分成功状态 + 通知同步字段），见 `DATABASE.md` 与 `V3.3.1_DATABASE_COMPATIBILITY.md` |
 | 数据模型 | 手写 `toMap` / `fromMap` | 不使用 freezed / json_serializable |
 | 网络 | `dio`，仅用于 AI 接口 | 无旧版 `HttpClient` 单例 |
 | 配置存储 | `shared_preferences`（`StorageService`） | 非敏感配置 |
@@ -303,6 +303,25 @@ chore: 工程维护
 所有功能仍通过「更多工具」（`/workspace/tools`）与「更多分类」
 （`/knowledge/categories/browse`）可达；Tab 顺序由 `AppTabId` 声明顺序决定，
 业务代码禁止写死 `goBranch(0/1/2)`；快捷入口默认值只在数据库写入成功后置位初始化标记。
+
+**V3.3.1 安全红线**：
+
+- 数据库**禁止**任何形式的降级删库（`onDatabaseDowngradeDelete` 已移除）；
+  版本不兼容只能拒绝打开并保留数据。迁移缺少脚本必须立即失败，不得 `continue`。
+- 所有发往模型的内容必须经过 `OpenAiClient` 出口的 `AiOutboundGuard`：
+  聊天输入命中明确凭证时阻止发送，业务数据与工具结果只脱敏。
+  禁止绕开该出口直接调用 Dio 发送模型请求。
+- MFA 会话必须由 `MfaLockService` 判定：空闲定时器主动锁定、`sessionGeneration`
+  作废旧异步结果；`MfaSecretStore.read` **不得**续期会话；验证码刷新前必须校验会话。
+- MFA 密钥替换必须走四阶段（临时引用 → 轮换引用 → 元数据提交 → 清理），
+  失败必须保留旧密钥与旧参数；禁止直接覆盖旧键后再改元数据。
+- 备份恢复必须「预检查 → 单事务 → 附件暂存校验」，禁止行级忽略后继续提交；
+  状态只能是 success / partial_success / failed，通知同步结果单独记录；
+  新增表必须登记到 `BusinessBackupPolicy`，否则策略完整性测试会失败。
+- AI 操作计划缺少版本快照时必须过期，**禁止**静默跳过版本校验；
+  执行必须通过 `claimForExecution` 原子抢占，禁止先读后写状态。
+- 敏感页面必须包在 `SensitiveArea` 中（引用计数），禁止在页面 `initState` 直接
+  开关全局截图保护；Android 系统备份必须保持整体排除。
 
 **目录约定**：`lib/app`（应用装配）、`lib/core`（基础设施，禁止依赖业务模块）、`lib/features/<模块>/{data,domain,presentation}`。
 

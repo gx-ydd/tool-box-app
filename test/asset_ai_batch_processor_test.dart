@@ -230,11 +230,11 @@ web-02      ECS-1002
         systemPrompt: 'test',
       );
       final results = await processor.process(batches: batches);
-      final extra = processor.drainExtraSubResults();
-      final all = <dynamic>[...results, ...extra];
 
-      // 超限触发拆分，应有多个子批次结果。
-      expect(all.length, greaterThan(1));
+      // 超限触发拆分，子批次结果已直接合并返回。
+      expect(results.length, greaterThan(1));
+      expect(results.map((item) => item.operationId).toSet().length, 1);
+      expect(results.first.operationId, isNotEmpty);
     });
 
     test('输出截断触发自动重试', () async {

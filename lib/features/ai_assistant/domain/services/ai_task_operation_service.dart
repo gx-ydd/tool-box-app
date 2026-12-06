@@ -48,15 +48,30 @@ class AiTaskOperationService {
     return operation;
   }
 
-  /// 读取会话内的全部操作（自动把过期计划标记为 expired）。
+  /// 读取会话内的全部操作（自动把过期 / 缺少版本快照的计划标记为 expired）。
   Future<List<AiTaskOperation>> listForSession(String sessionId) async {
-    await _dao.expirePending();
+    await _expireStale();
     return _dao.listBySession(sessionId);
   }
 
   Future<List<AiTaskOperation>> listForMessage(String messageId) async {
-    await _dao.expirePending();
+    await _expireStale();
     return _dao.listByMessage(messageId);
+  }
+
+  /// 把过期计划与「缺少版本快照」的旧计划安全过期。
+  ///
+  /// 历史版本可能生成没有 `target_updated_at` 的计划。这类计划无法做并发校验，
+  /// 不能静默跳过（跳过等于无保护执行），因此统一过期，让用户重新发起。
+  Future<int> _expireStale() async {
+    var expired = await _dao.expirePending();
+    final pending = await _dao.listPending();
+    for (final operation in pending) {
+      if (operation.hasRequiredSnapshot) continue;
+      await _dao.update(operation.copyWith(status: AiOperationStatus.expired));
+      expired++;
+    }
+    return expired;
   }
 
   /// 取消计划：只允许在待确认状态取消。
@@ -70,6 +85,10 @@ class AiTaskOperationService {
   }
 
   /// 执行计划。重复执行、过期、已取消均会被拒绝。
+  ///
+  /// 并发保护：通过 `claimForExecution` 把 `pending_confirmation` 原子地
+  /// 改为 `executing`，两个并发确认只有一个能获得执行权，
+  /// 不会出现「同一计划执行两次」。
   Future<AiTaskOperation> execute(AiTaskOperation operation) async {
     final latest = await _dao.findById(operation.id);
     if (latest == null) {
@@ -90,12 +109,33 @@ class AiTaskOperationService {
       await _dao.update(expired);
       throw const AppException(AppErrorType.validation, '操作计划已过期，请重新让 AI 生成');
     }
+    if (!latest.hasRequiredSnapshot) {
+      // 旧格式计划缺少版本快照：不能跳过并发校验，必须过期。
+      await _dao.update(latest.copyWith(status: AiOperationStatus.expired));
+      throw const AppException(
+        AppErrorType.validation,
+        '该操作计划缺少必要的版本信息（可能由旧版本生成），已失效，请重新让 AI 查询后再确认',
+      );
+    }
+
+    final claimed = await _dao.claimForExecution(latest.id, now);
+    if (!claimed) {
+      final current = await _dao.findById(latest.id);
+      final status = current?.status ?? AiOperationStatus.executing;
+      throw AppException(
+        AppErrorType.validation,
+        status == AiOperationStatus.success
+            ? '该操作已执行成功，无需重复执行'
+            : status == AiOperationStatus.cancelled
+            ? '该操作已取消，无法执行'
+            : '该操作正在执行中或已失效，请刷新后重试',
+      );
+    }
 
     final executing = latest.copyWith(
       status: AiOperationStatus.executing,
       confirmedAt: now,
     );
-    await _dao.update(executing);
 
     try {
       final result = await _executor.execute(executing);

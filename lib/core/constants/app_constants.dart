@@ -16,7 +16,7 @@ class AppConstants {
       '工具匣是一款本地优先的个人智能工具集合，集待办管理、知识库、IT 资产、'
       '安全验证、开发运维及实用工具于一体。';
 
-  static const String appVersion = '3.3.0';
+  static const String appVersion = '3.3.1';
 
   /// 本地数据库文件名。
   ///
@@ -24,7 +24,7 @@ class AppConstants {
   static const String databaseName = 'zodiac_ops.db';
 
   /// 数据库版本号。新增迁移脚本时必须同步递增。
-  static const int databaseVersion = 6;
+  static const int databaseVersion = 7;
 
   /// 列表分页大小。
   static const int pageSize = 20;
@@ -83,7 +83,7 @@ class AppConstants {
   // ------------------------------------------------------------ V3.2.0
 
   /// 应用版本名称，用于「关于」与备份文件头。
-  static const String appVersionName = 'V3.3.0 品牌升级、界面精简与稳定性优化';
+  static const String appVersionName = 'V3.3.1 数据安全及核心缺陷修复';
 
   /// 知识分类最大层级（UI 与业务层共同限制）。
   static const int maxKnowledgeCategoryDepth = 5;
@@ -149,10 +149,25 @@ class AppConstants {
   /// 备份文件大小上限（100MB），防止恶意文件耗尽内存。
   static const int maxBackupFileBytes = 100 * 1024 * 1024;
 
-  /// 备份密码派生迭代次数（PBKDF2-HMAC-SHA256）。
+  /// 历史备份使用的密码派生迭代次数（PBKDF2-HMAC-SHA256）。
+  ///
+  /// 仅作为「旧备份缺少 kdf 参数」时的兜底值，不再用于新加密。
   static const int backupKdfIterations = 120000;
 
-  /// 备份密码派生迭代次数上限，导入时拒绝超限参数。
+  /// 新建备份使用的密码派生迭代次数（V3.3.1 提升）。
+  ///
+  /// 实测（x86_64 JIT，PBKDF2-HMAC-SHA256 / 32 字节密钥）：
+  /// 120000 ≈ 280ms、310000 ≈ 640ms、600000 ≈ 1240ms。
+  /// 移动端 AOT 约为该值的 2~4 倍，仅用于一次性的手动备份/恢复，
+  /// 属于可接受的等待，同时显著提高离线爆破成本。
+  static const int backupKdfIterationsCurrent = 600000;
+
+  /// 导入时可接受的最小迭代次数，低于此值视为弱参数并拒绝。
+  ///
+  /// 必须 ≤ 历史值 120000，否则旧备份将无法恢复。
+  static const int backupKdfMinIterations = 10000;
+
+  /// 备份密码派生迭代次数上限，导入时拒绝超限参数（防 DoS）。
   static const int backupKdfMaxIterations = 600000;
 
   /// SSL 检测默认端口。

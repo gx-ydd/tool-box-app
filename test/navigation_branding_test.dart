@@ -100,10 +100,10 @@ void main() {
       expect(AppStrings.appSlogan, '工作有序，生活有方。');
     });
 
-    test('版本号为 3.3.0，数据库版本与品牌改名解耦', () {
-      expect(AppConstants.appVersion, '3.3.0');
-      expect(AppConstants.appVersionName, contains('V3.3.0'));
-      expect(AppConstants.databaseVersion, 6);
+    test('版本号与数据库版本匹配当前发布，且与品牌改名解耦', () {
+      expect(AppConstants.appVersion, '3.3.1');
+      expect(AppConstants.appVersionName, contains('V3.3.1'));
+      expect(AppConstants.databaseVersion, 7);
       // 品牌更名不得改变数据库文件名，否则旧用户会被识别为全新安装。
       expect(AppConstants.databaseName, 'zodiac_ops.db');
     });

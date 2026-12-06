@@ -200,10 +200,12 @@ class AssetAiParser {
     if (batches.isEmpty) {
       batchResults = const <BatchResult>[];
     } else {
-      final raw = await _batchProcessor.process(batches: batches);
-      // 收集拆分递归产生的额外子批次结果。
-      final extra = _batchProcessor.drainExtraSubResults();
-      final allResults = <BatchResult>[...raw, ...extra];
+      // 每次识别拥有独立 operationId 与预算；拆分产生的子批次结果
+      // 已在 process 内部合并返回，不再需要跨请求读取实例级暂存结果。
+      final allResults = await _batchProcessor.process(
+        batches: batches,
+        operationId: AssetAiBatchProcessor.nextOperationId(),
+      );
 
       // 标记失败批次。
       for (final failure in allResults.where((item) => !item.isSuccess)) {

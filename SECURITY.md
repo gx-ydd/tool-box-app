@@ -8,6 +8,16 @@
 > 通知渠道 ID 全部保持不变；应用改名为「工具匣」只影响用户可见文案。
 > 新增的「常用分类」表只存分类 ID 与排序，不含任何文档正文或敏感数据。
 
+> **V3.3.1 安全变更**（详见 [V3.3.1_SECURITY_REPORT.md](V3.3.1_SECURITY_REPORT.md)）：
+> - AI 出站统一由 `AiOutboundGuard` 检查，覆盖聊天输入、历史、System Prompt、
+>   OCR 数据与工具返回值；用户输入命中明确凭证时阻止发送；
+> - MFA 会话改为主动空闲定时器 + 会话代际，验证码自动刷新不再续期；
+> - MFA 密钥替换改为分阶段提交，失败保留旧密钥与旧参数；
+> - 敏感页面统一用 `SensitiveArea` 引用计数控制 `FLAG_SECURE`，
+>   Android 系统备份与设备迁移整体排除应用数据；
+> - 备份恢复改为预检查 + 单事务 + 附件暂存校验，状态区分 success/partial_success/failed；
+> - 日志统一脱敏，Release 保留 Warning/Error。
+
 ## 1. 威胁模型与边界
 
 | 风险 | 处理方式 |

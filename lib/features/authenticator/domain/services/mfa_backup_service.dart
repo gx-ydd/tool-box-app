@@ -9,6 +9,7 @@ import '../../../../core/services/file_storage_service.dart';
 import '../../../../core/utils/date_time_utils.dart';
 import '../../../../core/utils/hash_utils.dart';
 import '../../../../core/utils/logger_utils.dart';
+import '../../data/models/mfa_account.dart';
 import '../../data/models/mfa_category.dart';
 import 'mfa_account_service.dart';
 import 'mfa_lock_service.dart';
@@ -39,16 +40,27 @@ class MfaImportResult {
     required this.imported,
     required this.skippedDuplicates,
     required this.failed,
+    this.favoriteWarnings = 0,
   });
 
   final int imported;
   final int skippedDuplicates;
   final int failed;
 
+  /// 账号已恢复、但「收藏」状态写入失败的条数。
+  ///
+  /// 收藏只是展示偏好，不能把整个账号判为恢复失败，
+  /// 但必须如实告知用户，不能伪装成完全成功。
+  final int favoriteWarnings;
+
+  /// 是否存在部分成功（有失败或收藏警告）。
+  bool get partial => failed > 0 || favoriteWarnings > 0;
+
   String get summary =>
       '已恢复 $imported 个账号'
       '${skippedDuplicates > 0 ? '，跳过重复 $skippedDuplicates 个' : ''}'
-      '${failed > 0 ? '，失败 $failed 个' : ''}';
+      '${failed > 0 ? '，失败 $failed 个' : ''}'
+      '${favoriteWarnings > 0 ? '，收藏状态未能应用 $favoriteWarnings 个' : ''}';
 }
 
 /// MFA 独立加密备份服务。
@@ -81,12 +93,22 @@ class MfaBackupService {
   static const int _maxAccounts = 500;
 
   /// 导出加密备份，返回写出的文件。
+  ///
+  /// 高风险操作：必须处于解锁状态，且会话必须在
+  /// [MfaLockService.freshAuthWindow] 内完成过身份验证。
+  /// 不允许仅凭「尚未过期的普通解锁会话」导出全部 MFA 密钥。
   Future<File> export({
     required String password,
     required String fileName,
   }) async {
     if (!_lockService.ensureUnlocked()) {
       throw const AppException(AppErrorType.unauthorized, '请先验证身份后再导出备份');
+    }
+    if (!_lockService.hasFreshAuthentication) {
+      throw const AppException(
+        AppErrorType.unauthorized,
+        '导出全部密钥属于高风险操作，请重新验证身份后再导出',
+      );
     }
     _validatePassword(password);
 
@@ -101,7 +123,9 @@ class MfaBackupService {
         // 密钥缺失的账号不写入备份，避免恢复后出现无法使用的账号。
         continue;
       }
-      final secret = await _secretStore.read(account.id);
+      final secret = await _secretStore.readRef(
+        MfaSecretStore.resolveRef(account.id, account.secretRef),
+      );
       payload.add(<String, Object?>{
         'issuer': account.issuer,
         'account_name': account.accountName,
@@ -230,55 +254,75 @@ class MfaBackupService {
       throw const AppException(AppErrorType.validation, '备份中的账号数量异常，已拒绝导入');
     }
 
-    final createdIds = <String>[];
-    var skipped = 0;
+    // 阶段 1：统一预校验，不写任何数据。
+    // 先把格式非法/密钥非法/参数越界的条目筛掉，避免写入一半再失败，
+    // 也避免「元数据写入但密钥不可用」的孤立账号。
+    final candidates = <({MfaAccountDraft draft, bool favorite})>[];
     var failed = 0;
     for (final raw in rawAccounts) {
       if (raw is! Map) {
         failed++;
         continue;
       }
-      final item = raw.cast<String, Object?>();
       try {
-        final secret = (item['secret'] as String?) ?? '';
-        final algorithm = (item['algorithm'] as String?) ?? 'SHA1';
-        final digits = (item['digits'] as int?) ?? 6;
-        final period = (item['period_seconds'] as int?) ?? 30;
-        final accountName = (item['account_name'] as String?) ?? '';
-        final issuer = (item['issuer'] as String?) ?? '';
+        final draft = _draftFrom(raw.cast<String, Object?>());
+        _accountService.validateDraft(draft);
+        candidates.add((
+          draft: draft,
+          favorite: (raw['is_favorite'] as bool?) ?? false,
+        ));
+      } on Object {
+        failed++;
+      }
+    }
 
+    // 阶段 2：逐条写入。写入失败的账号由 create() 自行补偿，
+    // 不会留下孤立密钥或无效元数据；恢复失败也不会删除用户原有账号。
+    final createdIds = <String>[];
+    var skipped = 0;
+    var favoriteWarnings = 0;
+    for (final candidate in candidates) {
+      final draft = candidate.draft;
+      try {
         final duplicate = await _accountService.findDuplicate(
-          secret: secret,
-          algorithm: MfaAlgorithm.fromWire(algorithm),
-          digits: digits,
-          periodSeconds: period,
+          secret: draft.secret,
+          algorithm: draft.algorithm,
+          digits: draft.digits,
+          periodSeconds: draft.periodSeconds,
         );
         if (duplicate != null) {
           skipped++;
           continue;
         }
-        final account = await _accountService.create(
-          MfaAccountDraft(
-            secret: secret,
-            issuer: issuer,
-            accountName: accountName,
-            displayName: (item['display_name'] as String?) ?? accountName,
-            categoryId: _resolveCategoryId(item['category_id'] as String?),
-            algorithm: MfaAlgorithm.fromWire(algorithm),
-            digits: digits,
-            periodSeconds: period,
-            iconKey: item['icon_key'] as String?,
-            notes: item['notes'] as String?,
-            sourceType: MfaSourceType.encryptedBackup,
-          ),
-        );
-        createdIds.add(account.id);
-        if ((item['is_favorite'] as bool?) ?? false) {
-          await _accountService.toggleFavorite(account, true);
-        }
+      } on Object catch (error) {
+        // 重复检测本身失败（例如会话失效）时不写入，避免覆盖已有密钥。
+        LoggerUtils.w('MFA 恢复重复检测失败：$error');
+        failed++;
+        continue;
+      }
+
+      final MfaAccount account;
+      try {
+        account = await _accountService.create(draft);
+      } on AppException catch (error) {
+        LoggerUtils.w('恢复 MFA 账号失败：${error.message}');
+        failed++;
+        continue;
       } on Object catch (error) {
         LoggerUtils.w('恢复 MFA 账号失败：$error');
         failed++;
+        continue;
+      }
+      createdIds.add(account.id);
+
+      // 收藏是展示偏好，失败只记为警告，不能把已恢复的账号判为失败。
+      if (candidate.favorite) {
+        try {
+          await _accountService.toggleFavorite(account, true);
+        } on Object catch (error) {
+          favoriteWarnings++;
+          LoggerUtils.w('恢复 MFA 收藏状态失败：$error');
+        }
       }
     }
 
@@ -292,6 +336,7 @@ class MfaBackupService {
       imported: createdIds.length,
       skippedDuplicates: skipped,
       failed: failed,
+      favoriteWarnings: favoriteWarnings,
     );
   }
 
@@ -371,6 +416,31 @@ class MfaBackupService {
         '$format|$formatVersion|$backupType|${AppConstants.appVersion}|'
         '${DateTimeUtils.toUtcMs(createdAt)}|$accountCount';
     return utf8.encode(text);
+  }
+
+  /// 从备份条目构造草稿（只做类型归一化，不做业务校验）。
+  MfaAccountDraft _draftFrom(Map<String, Object?> item) {
+    final secret = (item['secret'] as String?) ?? '';
+    final algorithm = MfaAlgorithm.fromWire(item['algorithm'] as String?);
+    final accountName = (item['account_name'] as String?) ?? '';
+    final issuer = (item['issuer'] as String?) ?? '';
+    final digitsValue = item['digits'];
+    final periodValue = item['period_seconds'];
+    return MfaAccountDraft(
+      secret: secret,
+      issuer: issuer,
+      accountName: accountName,
+      displayName:
+          (item['display_name'] as String?) ??
+          (accountName.isEmpty ? null : accountName),
+      categoryId: _resolveCategoryId(item['category_id'] as String?),
+      algorithm: algorithm,
+      digits: digitsValue is num ? digitsValue.toInt() : 6,
+      periodSeconds: periodValue is num ? periodValue.toInt() : 30,
+      iconKey: item['icon_key'] as String?,
+      notes: item['notes'] as String?,
+      sourceType: MfaSourceType.encryptedBackup,
+    );
   }
 
   String _resolveCategoryId(String? categoryId) {

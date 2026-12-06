@@ -1,11 +1,15 @@
 import '../../app/router/route_path.dart';
+import 'ai_outbound_guard.dart';
 
 /// 敏感数据防护：敏感页面识别与脱敏工具。
 ///
 /// 安全边界不能只依赖 AI System Prompt：
 /// - 敏感页面隐藏 AI 悬浮入口，也不采集页面上下文；
-/// - 发往 AI 的文本必须显式经过此处脱敏；
+/// - 发往 AI 的文本必须显式经过脱敏；
 /// - MFA 密钥、动态验证码、备份密码永远不会进入 AI 请求。
+///
+/// V3.3.1：具体识别规则统一收敛到 [AiOutboundGuard]，
+/// 本类只保留路由判定与展示层遮蔽，避免两套正则逐渐漂移。
 class SensitiveDataGuard {
   SensitiveDataGuard._();
 
@@ -18,6 +22,9 @@ class SensitiveDataGuard {
     RoutePath.qrTool,
     RoutePath.jwtTool,
     RoutePath.aiSettings,
+    // 备份页面包含加密密码输入与恢复流程。
+    RoutePath.backup,
+    RoutePath.securitySettings,
   ];
 
   /// 判断当前路由是否属于敏感页面。
@@ -28,25 +35,27 @@ class SensitiveDataGuard {
     return false;
   }
 
-  /// 判断文本中是否可能包含 MFA 凭据（otpauth URI 或 Base32 密钥）。
+  /// 判断文本中是否可能包含 MFA 凭据（otpauth URI 或密钥字段）。
   static bool containsOtpCredential(String text) {
-    final lower = text.toLowerCase();
-    if (lower.contains('otpauth://')) return true;
-    if (lower.contains('secret=') && lower.contains('totp')) return true;
-    return false;
+    final kinds = AiOutboundGuard.inspect(
+      text,
+      origin: AiOutboundOrigin.businessData,
+    ).kinds;
+    return kinds.contains(SensitiveCredentialKind.otpauthUri) ||
+        kinds.contains(SensitiveCredentialKind.mfaSecret);
   }
 
-  /// 从任意文本中移除 otpauth URI，避免误发给 AI。
+  /// 从任意文本中移除 otpauth URI 与 MFA 密钥，避免误发给 AI。
   static String stripOtpCredentials(String text) {
-    return text
-        .replaceAll(
-          RegExp(r'otpauth://[^\s]+', caseSensitive: false),
-          '[已屏蔽的验证器链接]',
-        )
-        .replaceAll(
-          RegExp(r'secret\s*=\s*[A-Z2-7]{8,}', caseSensitive: false),
-          'secret=[已屏蔽]',
-        );
+    return AiOutboundGuard.sanitizeBusinessData(text);
+  }
+
+  /// 统一脱敏入口：发给 AI 前的最后一道检查。
+  static String sanitizeForAi(
+    String text, {
+    AiOutboundOrigin origin = AiOutboundOrigin.businessData,
+  }) {
+    return AiOutboundGuard.inspect(text, origin: origin).text;
   }
 
   /// 遮蔽动态验证码（仅保留首尾各 2 位）。

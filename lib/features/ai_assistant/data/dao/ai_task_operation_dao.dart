@@ -74,4 +74,31 @@ class AiTaskOperationDao {
       ],
     );
   }
+
+  /// 列出全部待确认计划（用于扫描缺少版本快照的旧计划）。
+  Future<List<AiTaskOperation>> listPending() async {
+    final rows = await _db.query(
+      table,
+      where: 'status = ?',
+      whereArgs: <Object?>[AiOperationStatus.pendingConfirmation.wire],
+    );
+    return rows.map(AiTaskOperation.fromMap).toList(growable: false);
+  }
+
+  /// 原子地「抢占」待确认计划：只有一次调用能把它从 pending 改为 executing。
+  ///
+  /// 这是防止重复确认的唯一可靠手段：先读后写会让两个并发确认都通过校验。
+  /// 返回 true 表示本次调用获得执行权。
+  Future<bool> claimForExecution(String id, DateTime now) async {
+    final affected = await _db.update(
+      table,
+      <String, Object?>{
+        'status': AiOperationStatus.executing.wire,
+        'confirmed_at': DateTimeUtils.toUtcMs(now),
+      },
+      where: 'id = ? AND status = ?',
+      whereArgs: <Object?>[id, AiOperationStatus.pendingConfirmation.wire],
+    );
+    return affected == 1;
+  }
 }
