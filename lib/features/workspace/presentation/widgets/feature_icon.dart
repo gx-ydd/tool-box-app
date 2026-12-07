@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../../../core/registry/feature_descriptor.dart';
-
 /// 功能图标映射：注册表只存 `iconKey`，具体图标由展示层决定。
 IconData featureIconOf(String key) {
   switch (key) {
@@ -61,89 +59,5 @@ IconData featureIconOf(String key) {
       return Icons.find_replace_rounded;
     default:
       return Icons.widgets_outlined;
-  }
-}
-
-/// 工作台功能磁贴。
-class FeatureTile extends StatelessWidget {
-  const FeatureTile({
-    super.key,
-    required this.entry,
-    required this.onTap,
-    this.onLongPress,
-    this.compact = false,
-  });
-
-  final FeatureEntry entry;
-  final VoidCallback onTap;
-  final VoidCallback? onLongPress;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final descriptor = entry.descriptor;
-    return InkWell(
-      borderRadius: BorderRadius.circular(compact ? 12 : 16),
-      onTap: onTap,
-      onLongPress: onLongPress,
-      child: Container(
-        padding: EdgeInsets.all(compact ? 6 : 8),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withValues(
-            alpha: 0.35,
-          ),
-          borderRadius: BorderRadius.circular(compact ? 12 : 16),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            Stack(
-              clipBehavior: Clip.none,
-              children: <Widget>[
-                Icon(
-                  featureIconOf(descriptor.iconKey),
-                  size: compact ? 20 : 26,
-                  color: descriptor.isSensitive
-                      ? theme.colorScheme.error
-                      : theme.colorScheme.primary,
-                ),
-                if (descriptor.requiresNetwork)
-                  Positioned(
-                    right: -6,
-                    top: -4,
-                    child: Icon(
-                      Icons.wifi_rounded,
-                      size: 10,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-              ],
-            ),
-            SizedBox(height: compact ? 2 : 6),
-            Text(
-              descriptor.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style:
-                  (compact
-                          ? theme.textTheme.labelSmall
-                          : theme.textTheme.labelMedium)
-                      ?.copyWith(fontWeight: FontWeight.w500),
-            ),
-            if (!compact)
-              Text(
-                descriptor.description,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontSize: 10,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
   }
 }

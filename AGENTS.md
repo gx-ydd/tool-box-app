@@ -1,348 +1,202 @@
 # AGENTS.md
 
-> 本文件定义本项目的 AI 协作与工程规范。
-> **注意**：第 2、3 章为通用推荐架构；V1.0 重构后项目已基本对齐，细节以文末「附录 A：项目现状对照」为准。
+> 本文件是**唯一**的全局开发约束，供 AI 编程工具与人类协作方共同遵守。
+> 详细业务规则见 `docs/BUSINESS_RULES.md`，模块细节见 `docs/modules/`。
+> 文末「AOCI 仓库认知」区块由 AOCI 工具维护，不要手动编辑。
 
-## 1. 基本原则
+## 1. 项目简介
 
-- 使用中文沟通、编写必要的注释及项目文档。
-- 遵循 Flutter 官方最佳实践和 Effective Dart 规范。
-- 优先考虑代码的可读性、可维护性、安全性和可测试性。
-- 遵循 KISS、DRY、YAGNI、SOLID 原则，避免过度设计。
-- 修改前先理解现有代码、项目结构和业务逻辑。
-- 优先复用现有组件、工具类和基础能力，避免重复实现。
-- 仅修改与当前任务相关的代码，不随意重构无关模块。
-- 不擅自修改业务需求、技术栈、依赖版本和公共接口。
+**工具匣（ToolBox）**：本地优先的个人智能工具 App，无后端、无账号、数据全部留在本机。
+包含：待办/周期提醒、IT 资产与 OCR 识别、MFA 验证器、知识库、开发运维工具箱、AI 助手。
 
-## 2. 技术栈
+## 2. 当前版本
 
-推荐技术方案，已有实现优先：
+- 应用版本：`3.3.2`（`AppConstants.appVersion`，名称「架构重构与代码质量优化」）
+- 数据库 schema：`7`（`AppConstants.databaseVersion`）
+- 两者独立管理：改代码不等于改 schema，改 schema 必须走迁移流程。
 
-- 开发框架：Flutter / Dart
-- 项目架构：Feature First + MVVM
-- 状态管理：Riverpod
-- 路由管理：go_router
-- 网络请求：Dio
-- 数据模型：Freezed / json_serializable
-- 本地存储：shared_preferences
-- 安全存储：flutter_secure_storage
-- 国际化：flutter_localizations / intl
-- 代码检查：flutter_lints
-- 测试框架：flutter_test
+## 3. 环境要求
 
-禁止未经确认引入不必要的第三方依赖或替换现有技术方案。
+| 项 | 值 |
+| --- | --- |
+| Flutter | 3.44.x（Dart 3.12.x） |
+| 平台 | Android / iOS（无 web 目录） |
+| 最低约束 | 见 `pubspec.yaml` 的 `environment` |
 
-## 3. 项目结构
+## 4. 技术栈（不要替换）
 
-```text
-lib/
-├── main.dart              # 应用入口
-├── bootstrap.dart         # 应用初始化
-├── app/                   # 全局应用配置
-│   ├── config/            # 环境配置
-│   ├── router/            # 路由管理
-│   └── theme/             # 主题样式
-├── core/                  # 基础能力
-│   ├── constants/
-│   ├── network/
-│   ├── storage/
-│   ├── exceptions/
-│   ├── extensions/
-│   ├── logger/
-│   └── utils/
-├── shared/                # 跨业务公共能力
-│   ├── widgets/
-│   ├── models/
-│   └── providers/
-├── features/              # 业务模块
-│   └── feature_name/
-│       ├── data/
-│       │   ├── models/
-│       │   ├── repositories/
-│       │   └── services/
-│       ├── domain/        # 可选，复杂业务逻辑
-│       └── presentation/
-│           ├── pages/
-│           ├── widgets/
-│           └── view_models/
-└── l10n/                  # 国际化资源
+`flutter_riverpod` 3.x（Notifier + 不可变状态）、`go_router` 18、
+`sqflite`（手写 `toMap`/`fromMap`，**不用** freezed/json_serializable）、
+`dio`（仅 AI）、`flutter_local_notifications` + `timezone`、
+`flutter_secure_storage`（仅 API Key）、`shared_preferences`（非敏感配置）、
+`google_mlkit_text_recognition`（离线 OCR）、`local_auth`（MFA 解锁）。
 
-assets/                    # 静态资源
-test/                      # 单元及组件测试
-integration_test/           # 集成测试
-docs/                      # 项目文档
-```
+> 依赖红线：`google_mlkit_text_recognition` 固定 0.17.x、`image_cropper` 固定 12.x。
+> 不引入 provider / get_it / fluttertoast 等与现有架构重复的库。
 
-- 按业务功能划分模块，模块内部按职责分层。
-- 仅在实际需要时创建目录，不生成无意义的空目录。
-- `core` 不依赖具体业务模块。
-- `shared` 仅存放真正跨模块复用的能力。
-- 禁止循环依赖和跨模块直接访问内部实现。
+## 5. 模块目录
 
-## 4. 架构规范
+见 `docs/MODULE_INDEX.md`（含每个模块的入口目录、主要服务、数据表、测试）。
+快速定位：
 
-- View：负责 UI 展示及用户交互。
-- ViewModel：负责页面状态、交互逻辑及业务协调。
-- Repository：负责数据管理、缓存及数据源协调。
-- Service：负责 API、数据库及外部服务访问。
-- Domain：负责复杂业务规则，按需引入。
+| 需求关键词 | 去这里 |
+| --- | --- |
+| 待办、周期、提醒、分类 | `lib/features/tasks` |
+| 通知调度、权限、对账 | `lib/features/tasks/domain/services` + `lib/core/services/notification_service.dart` |
+| 资产、续费、OCR | `lib/features/assets` |
+| MFA、TOTP、密钥 | `lib/features/authenticator` |
+| 知识库、文档、分类、附件 | `lib/features/knowledge_base` |
+| AI 对话、工具、操作计划 | `lib/features/ai_assistant` |
+| 工具箱（JSON/SSL/DNS…） | `lib/features/toolbox` |
+| 工作台入口 | `lib/features/workspace` |
+| 备份恢复 | `lib/features/backup` |
+| 数据库、迁移 | `lib/core/database` |
+| 依赖装配 | `lib/app/providers` |
 
-依赖方向：
+## 6. 架构依赖规则
 
 ```text
-View → ViewModel → Repository → Service
+Presentation → Domain → Data
+      ↘ App（装配）↙
+        Core（基础设施，不依赖业务页面）
 ```
 
-- UI 不直接访问网络、数据库或本地存储。
-- 数据层不得依赖 UI 层或 BuildContext。
-- 业务逻辑与 UI 展示分离。
-- 优先使用组合和依赖注入，避免不必要的继承及全局单例。
-- 简单业务不强制增加抽象层。
+- **禁止** `core` import `features/` 的页面/服务。
+  唯一例外：`core/database/schema/latest_schema.dart` 需要
+  `features/tasks/data/models/builtin_categories.dart` 写入内置分类。
+- **禁止** Widget 直接 `openDatabase`、拼 SQL、开事务、读 MFA 密钥、做加密备份。
+- **禁止** Domain 层弹 Dialog / SnackBar，也不持有 `BuildContext`。
+- **禁止**模块间循环 import；跨模块调用只走对方对外 Service。
+- 同一业务数据只能有一个事实来源（例如任务状态只认 SQLite）。
 
-## 5. 代码规范
+这些约束由 `test/architecture_guard_test.dart` 守住。
 
-- 文件及目录：`snake_case`。
-- 类、枚举、扩展类型：`UpperCamelCase`。
-- 方法、变量、常量：`lowerCamelCase`。
-- 私有成员使用 `_` 前缀。
-- 使用语义明确的英文命名，避免无意义缩写。
-- 优先使用 `final` 和 `const`。
-- 优先使用明确类型，避免滥用 `dynamic`、`as` 和 `!`。
-- 使用空安全机制，明确处理可空数据。
-- 公共 API 应具有明确的参数类型及返回类型。
-- 方法和类保持单一职责，复杂逻辑及时拆分。
-- 避免魔法数字、硬编码配置和重复代码。
-- 使用 `///` 编写必要的公共 API 文档注释。
-- 注释解释设计原因及业务约束，而非重复描述代码。
-- 不提交无用代码、调试代码、无效注释及未使用的 import。
-- 不手动修改 `.g.dart`、`.freezed.dart` 等自动生成文件。
+## 7. Provider 规则
 
-## 6. UI 开发规范
+- 依赖装配集中在 `lib/app/providers/*.dart`，`app_providers.dart` 只做聚合导出。
+- 一个服务只允许有一个 Provider；页面不得另建实例。
+- 长生命周期（数据库、通知、全局配置、AI 会话、面板开合）保持非 `autoDispose`。
+- MFA 解锁状态只在内存，不能因为 Provider 长期存活而绕过空闲锁定。
+- 新增 Provider 前先搜 `lib/app/providers/`。清单见 `docs/PROVIDER_CATALOG.md`。
 
-- 优先使用 Flutter 原生组件及现有公共组件。
-- 统一通过 Theme、ColorScheme 管理颜色和字体。
-- 统一管理间距、圆角、尺寸及设计资源。
-- 禁止在页面中重复硬编码样式和可见业务文案。
-- 复杂页面拆分为独立 Widget，避免过大的 build 方法。
-- 优先使用 `const` Widget，减少不必要的重建。
-- 长列表使用懒加载构建方式。
-- 兼容不同屏幕尺寸、安全区域及键盘弹出场景。
-- 遵循项目现有主题、深色模式和国际化规范。
-- 异步页面必须合理处理 Loading、Success、Empty、Error 状态。
-- 异步操作后使用 BuildContext 前检查 mounted。
-- 正确释放 Controller、FocusNode、Timer、StreamSubscription 等资源。
+## 8. 数据库修改规则
 
-## 7. 状态管理规范
+- 只允许通过 `lib/core/database` 的既有路径修改结构。
+- 新增表必须：① 在 `LatestSchema` 建表；② 新增迁移脚本；
+  ③ 登记 `BusinessBackupPolicy`；④ 补迁移与备份完整性测试。
+- 历史迁移脚本**不可变**（只能搬文件/改类名）。
+- 禁止为「修代码 bug」而重建数据库；禁止修改已有主键值。
+- 表与字段生命周期与备份归类见 `DATABASE.md`。
 
-- 全局及业务状态使用项目统一的状态管理方案。
-- 简单组件内部状态可使用 StatefulWidget。
-- 优先使用不可变状态对象，禁止随意修改共享状态。
-- ViewModel 不持有 BuildContext 或 Widget。
-- UI 通过监听状态刷新，不直接修改业务状态。
-- 避免重复请求、状态竞争及无效刷新。
-- Provider 应按实际使用范围管理生命周期。
-- 禁止在 build 方法中直接执行具有副作用的业务操作。
+## 9. 数据迁移规则
 
-## 8. 网络与数据规范
+1. `AppConstants.databaseVersion` +1；
+2. `lib/core/database/migrations/migration_vN.dart` 实现 `run`；
+3. `MigrationRegistry` 登记 `N: MigrationVN.run`，并更新 `latestVersion`；
+4. `LatestSchema` 同步（新装用户路径）；
+5. 补 `test/database_migration_test.dart`（v1→最新）与相关 schema 测试。
 
-- 统一通过网络客户端发起 HTTP 请求。
-- 统一管理 Base URL、超时、认证、拦截器和异常处理。
-- API 请求及响应使用明确的数据模型。
-- Repository 负责协调远程数据与本地数据。
-- 正确处理断网、超时、认证失效及服务器异常。
-- 合理处理请求取消、重复请求及幂等重试。
-- 禁止吞掉异常或使用空 catch 块。
-- 禁止在生产环境关闭 HTTPS 证书校验。
-- 禁止在日志中输出 Token、密码及用户敏感信息。
+缺少脚本会**立即失败**；降级安装会**拒绝打开**并保留数据。
 
-## 9. 配置与安全规范
+## 10. 安全模块修改限制
 
-- 区分 dev、test、prod 环境。
-- 使用统一配置管理或 `--dart-define` 注入环境参数。
-- 禁止硬编码账号、密码、Token、密钥及环境地址。
-- 敏感用户凭证使用安全存储。
-- 不在客户端保存服务端私钥或其他服务端机密。
-- 不提交 `.env`、签名文件及本地敏感配置。
-- 用户输入及外部数据必须进行必要校验。
-- 遵循最小权限原则，不申请无关系统权限。
+- 明文密钥只能从 `MfaSecretStore` 取，且必须已通过 `MfaLockService` 校验。
+- 密钥引用（`secret_ref`）不得随意更改；替换必须走四阶段补偿。
+- 敏感页面必须包 `SensitiveArea`（隐藏 AI 悬浮、禁止截图）。
+- 日志统一 `LoggerUtils`，禁止打印 Token/密钥/验证码/完整凭证。
+- `test/mfa_*`、`test/ai_outbound_guard_test.dart` 的断言不得删除或放宽。
 
-## 10. 测试与质量规范
+## 11. AI 敏感数据规则
 
-- 新增或修改核心业务逻辑时，应补充对应测试。
-- 测试目录与业务模块结构保持一致。
-- 覆盖正常流程、边界条件及异常场景。
-- 修复 Bug 时优先补充回归测试。
-- 保持现有测试通过，不得通过删除测试或降低检查规则掩盖问题。
+- 唯一出站口 `OpenAiClient.complete`，内部强制 `AiOutboundGuard`；
+  **禁止**新建 Dio 请求绕过它。
+- 用户输入命中凭证 → 阻止发送；业务数据/工具结果 → 脱敏后发送。
+- 写入类操作必须 `prepare_*` → 用户确认 → `AiOperationExecutor`。
+- 不注册 MFA 密钥读取工具；不把聊天历史混入 OCR 请求。
 
-代码修改后执行必要的检查：
+## 12. 任务通知规则
+
+- 只用 `flutter_local_notifications` 系统调度，**禁止** Dart Timer 轮询替代。
+- 写操作必须先提交事务，再经 `TaskNotificationCoordinator` 动通知。
+- 通知 ID 复用前必须先取消旧闹钟。
+- 不得改变提醒语义、渠道 ID、精确闹钟策略。
+- 「已注册」不得表述为「已送达」。
+
+## 13. 新增工具标准
+
+1. `lib/features/toolbox/{developer_tools|network_tools|security_tools}/{tool}/`
+2. `xxx_page.dart`（UI）+ `xxx_service.dart`（纯逻辑，无 Flutter 依赖）
+3. `RoutePath` 新增常量 + `app_router.dart` 注册路由
+4. `FeatureRegistry` 新增 `FeatureDescriptor`（**moduleId 必须稳定**）
+5. 补测试（`test/toolbox_test.dart` 或独立文件）
+6. 更新 `docs/MODULE_INDEX.md` 与 `docs/modules/TOOLBOX.md`
+
+不需要修改工作页、工具列表或数据库。
+
+## 14. 代码命名
+
+`snake_case` 文件 / `UpperCamelCase` 类 / `lowerCamelCase` 成员；
+禁止 `newXxx`、`xxxV2`、`tempManager`、`helperNew` 之类命名。
+优先 `final`/`const`，避免 `dynamic`、`as`、`!`。
+注释解释「为什么」与业务约束，不复述代码。
+
+## 15. 测试
 
 ```bash
+flutter test                                     # 全量（当前 556 例）
+flutter test test/task_service_test.dart         # 单文件
+flutter test --coverage                          # 覆盖率
+```
+
+- 新增核心逻辑必须补测试；修 bug 优先补回归测试。
+- 禁止删除测试、放宽断言、`skip` 异常场景来获得通过。
+- 测试替身：内存 SQLite（`test/helpers/test_env.dart`）、Fake 通知/HTTP/时钟。
+
+## 16. 构建
+
+```bash
+flutter pub get
 dart format .
 flutter analyze
 flutter test
+flutter build apk --release --split-per-abi
 ```
 
-涉及代码生成时，按项目配置执行：
+> 本机环境无法完成 Android/iOS 构建（SDK 缓存写入受限、无 Xcode），
+> 构建验证需在完整环境执行；不要声称已验证构建。
 
-```bash
-dart run build_runner build --delete-conflicting-outputs
-```
+## 17. 禁止的危险操作
 
-提交前确保新增代码无分析错误、警告及格式问题。
+- `git reset --hard` / `git clean -fd` / 强制推送 / 删除他人分支。
+- 未经授权提交或推送（本项目默认不自动 commit）。
+- 删除或重建用户数据库、清空历史数据、修改包名/Bundle ID/签名/渠道 ID。
+- 关闭 lint 规则、注释掉测试、用假数据替代真实实现。
+- 声称执行了未执行的命令或测试。
 
-## 11. Git 规范
+## 18. 修改后的验收
 
-使用 Conventional Commits：
+1. `dart format .` 无差异；
+2. `flutter analyze` 0 issue；
+3. `flutter test` 全绿；
+4. 涉及 schema 的改动跑迁移测试；
+5. 涉及安全边界的改动跑 `ai_outbound_guard` / `mfa_*` 测试；
+6. 更新 `CHANGELOG.md` 与相关模块文档。
 
-```text
-feat: 新增功能
-fix: 修复问题
-refactor: 代码重构
-perf: 性能优化
-style: 格式调整
-docs: 文档修改
-test: 测试修改
-build: 构建及依赖调整
-ci: 持续集成
-chore: 工程维护
-```
+## 19. AI 修改工作流（必须按顺序）
 
-- 提交信息应准确描述修改内容。
-- 禁止提交构建产物、IDE 缓存及敏感文件。
-- Flutter App 必须保留 `pubspec.lock`。
-- 未经用户授权，不执行 Git 提交、推送、强制覆盖或破坏性操作。
-- 不覆盖或撤销用户已有的代码修改。
+1. 读需求，确认涉及哪个模块（`docs/MODULE_INDEX.md`）。
+2. 找到现有实现（先搜 `docs/SERVICE_CATALOG.md`，再搜代码）。
+3. 检查是否已存在同类 Service / Provider / 工具。
+4. 判断是否需要动数据表或接口。
+5. 确定影响范围（调用方、测试、文档）。
+6. 优先复用，其次扩展，最后才新增。
+7. 做**最小必要**修改，不顺手重构无关代码。
+8. 写/跑相关测试。
+9. `dart analyze`。
+10. 更新文档与 `CHANGELOG.md`。
 
-## 12. AI 执行规范
-
-执行任务时遵循以下流程：
-
-1. 理解需求及检查现有相关代码。
-2. 确认影响范围及现有实现方式。
-3. 优先采用最小、合理的修改方案。
-4. 完成实际代码实现，不使用伪代码替代。
-5. 执行相关格式化、静态检查及测试。
-6. 检查修改内容，确保无无关变更。
-7. 总结修改内容、验证结果及遗留问题。
-
-严格禁止：
-
-- 编造不存在的 API、类、方法、文件及依赖。
-- 未经确认修改核心架构或公共接口。
-- 随意添加第三方依赖或升级 SDK。
-- 大范围重构与当前任务无关的代码。
-- 使用临时 Mock、假数据或 TODO 代替正式业务实现，除非任务明确要求。
-- 为绕过错误而关闭类型检查、静态检查及测试。
-- 未经授权删除重要文件、清空数据或修改生产配置。
-- 声称执行了实际未执行的命令或测试。
-
-遇到重大架构调整、破坏性修改或关键业务歧义时，应先说明影响并获得确认。无法完成验证时，必须明确说明原因。
-
-## 13. 官方参考
-
-- Flutter：https://docs.flutter.dev/
-- Effective Dart：https://dart.dev/effective-dart
-- Flutter Architecture：https://docs.flutter.dev/app-architecture
-- Dart Linter：https://dart.dev/tools/linter-rules
-
----
-
-## 附录 A：项目现状对照
-
-> 本项目已于 V1.0 完成整体重构，V2.0 在原有架构上增加任务分类、自然日分组、
-> 「生成下次待办」与 AI 业务操作能力。下表为**当前真实实现**，新增/修改代码必须以此为准。
-
-| 维度 | 实际实现 | 说明 |
-| --- | --- | --- |
-| 状态管理 | `flutter_riverpod` 3.x，统一 `Notifier` + 不可变状态类 | 不使用 `StateProvider`/`ChangeNotifierProvider` |
-| 路由 | `go_router` 18.x，`StatefulShellRoute.indexedStack` 三 Tab（待办/工作/知识库） | 路径常量在 `route_path.dart`，Tab 标识在 `app_tab.dart` |
-| 数据库 | `sqflite`，`AppDatabase` 统一建表/迁移/外键 | 当前 schema v7（V3.3.1，重建 `backup_records`：部分成功状态 + 通知同步字段），见 `DATABASE.md` 与 `V3.3.1_DATABASE_COMPATIBILITY.md` |
-| 数据模型 | 手写 `toMap` / `fromMap` | 不使用 freezed / json_serializable |
-| 网络 | `dio`，仅用于 AI 接口 | 无旧版 `HttpClient` 单例 |
-| 配置存储 | `shared_preferences`（`StorageService`） | 非敏感配置 |
-| 安全存储 | `flutter_secure_storage`（`SecureStorageService`） | 仅保存 AI API Key |
-| 通知 | `flutter_local_notifications` + `timezone` | 滚动调度 + `NotificationReconcileService` 对账，见 `NOTIFICATION.md` |
-| 通知状态 | `task_instances.notification_status` 六态 | pending/scheduled/deferred/failed/cancelled/expired |
-| 系统设置 | `SystemSettingsService`（MethodChannel） | 打开通知设置、电池优化/后台限制检测，检测不到返回 null |
-| 任务分类 | `TaskCategoryService` + `task_categories` 表 | 19 个内置分类，默认提醒策略可配置 |
-| 待处理分组 | `TaskGroupingService` | 按提醒时间所在自然日分组、可折叠 |
-| 生成下次待办 | `TaskGenerationService` | 完成 + 生成在同一事务；任务链字段见 `DATABASE.md` |
-| 全局同步 | `TaskChangeNotifier` | 广播变更，页面重新查询 SQLite |
-| AI 写入 | `prepare_*` 工具 → `ai_task_operations` → 用户确认 → `AiOperationExecutor` | AI 不允许直接写库 |
-| 国际化 | `flutter_localizations` + 中文文案常量 `AppStrings` | 未启用 gen-l10n（原因见 README） |
-| 常用入口 | `workspace_shortcut_service.dart` + `knowledge_shortcut_service.dart` | 工作页只展示已添加工具；知识库首页只展示常用分类 |
-| 后端 | 无 | 本地优先，无账号体系 |
-| IT 资产 | `features/assets` + `assets` / `asset_import_batches` / `asset_task_links` | 公共字段 + `attributes_json`；`identity_key` 去重 |
-| 本地 OCR | `OcrService`（ML Kit 中文）+ `OcrLayoutParser` + `AssetAiParser` | 图片不外传；流程见 `OCR.md` |
-| 平台 | Android / iOS | 已删除 web 目录；iOS 中文识别需补 Pod |
-
-**依赖红线**：不要引入 `provider`、旧版路由/网络封装、`fluttertoast`、`get_it` 等与现有架构重复或冲突的库；新增依赖需说明理由。
-
-**V2 业务红线**：分类 ID 必须使用稳定业务标识（禁止中文名做关联字段）；AI 写操作必须走
-`prepare_*` → 确认 → `AiOperationExecutor`，禁止模型直接生成 SQL 或直接调用 DAO；
-「完成并生成下次待办」必须在同一事务内提交。
-
-**V3 业务红线**：OCR 只在本机识别，原始图片不得上传或落库；AI 结构化结果必须经
-`AssetEvidenceValidator` 回原文核对后才能提示用户导入；资产去重**只**依据 `identity_key`
-（禁止仅凭名称或 IP 自动合并）；无真实到期时间不得生成续费提醒任务；
-「生成续费提醒」通过 `TaskService` 创建，禁止直接写 `tasks` / `task_instances`。
-
-**删除语义**：任务删除是软删除（`tasks.deleted_at`），执行记录保留；列表与统计查询必须过滤
-`t.deleted_at IS NULL`，否则会出现「删除了但列表还在」。
-
-**V3.1 通知红线**：提醒必须走 `flutter_local_notifications` 的系统调度，
-禁止用 Dart Timer/轮询替代；SQLite 是通知状态的唯一事实来源，
-新增写操作必须经过 `ReminderScheduler` 并保持 `notification_status` 与系统一致；
-对账不得修改 `updated_at`；不要把「已注册」表述为「已送达」；
-无法检测的厂商限制必须显示「未知」。
-
-**依赖红线补充**：`google_mlkit_text_recognition` 固定 0.17.x、`image_cropper` 固定 12.x，
-升级前必须确认 Flutter SDK 版本满足其 `environment` 约束。
-
-**V3.3.0 入口约定**：工作页与知识库首页只渲染用户添加的入口，
-所有功能仍通过「更多工具」（`/workspace/tools`）与「更多分类」
-（`/knowledge/categories/browse`）可达；Tab 顺序由 `AppTabId` 声明顺序决定，
-业务代码禁止写死 `goBranch(0/1/2)`；快捷入口默认值只在数据库写入成功后置位初始化标记。
-
-**V3.3.1 安全红线**：
-
-- 数据库**禁止**任何形式的降级删库（`onDatabaseDowngradeDelete` 已移除）；
-  版本不兼容只能拒绝打开并保留数据。迁移缺少脚本必须立即失败，不得 `continue`。
-- 所有发往模型的内容必须经过 `OpenAiClient` 出口的 `AiOutboundGuard`：
-  聊天输入命中明确凭证时阻止发送，业务数据与工具结果只脱敏。
-  禁止绕开该出口直接调用 Dio 发送模型请求。
-- MFA 会话必须由 `MfaLockService` 判定：空闲定时器主动锁定、`sessionGeneration`
-  作废旧异步结果；`MfaSecretStore.read` **不得**续期会话；验证码刷新前必须校验会话。
-- MFA 密钥替换必须走四阶段（临时引用 → 轮换引用 → 元数据提交 → 清理），
-  失败必须保留旧密钥与旧参数；禁止直接覆盖旧键后再改元数据。
-- 备份恢复必须「预检查 → 单事务 → 附件暂存校验」，禁止行级忽略后继续提交；
-  状态只能是 success / partial_success / failed，通知同步结果单独记录；
-  新增表必须登记到 `BusinessBackupPolicy`，否则策略完整性测试会失败。
-- AI 操作计划缺少版本快照时必须过期，**禁止**静默跳过版本校验；
-  执行必须通过 `claimForExecution` 原子抢占，禁止先读后写状态。
-- 敏感页面必须包在 `SensitiveArea` 中（引用计数），禁止在页面 `initState` 直接
-  开关全局截图保护；Android 系统备份必须保持整体排除。
-
-**目录约定**：`lib/app`（应用装配）、`lib/core`（基础设施，禁止依赖业务模块）、`lib/features/<模块>/{data,domain,presentation}`。
-
-**按钮布局约定**：主题里 `FilledButton` / `OutlinedButton` 的 `minimumSize` 是
-`Size.fromHeight(...)`，宽度为 `double.infinity`（让按钮在 `Column` 中占满整行）。
-放进 `Row` 的非 flex 子项、`OverflowBar` 等**横向无界**容器会触发
-`BoxConstraints forces an infinite width` 并让整页渲染失败。因此：
-- 横向排列时用 `Expanded` 包裹，或显式设置 `AppTheme.horizontalButtonStyle()`；
-- 新增页面若在运行时崩溃，先看是否是这类无限宽约束。
-
-**Riverpod 生命周期约定**：`ConsumerState` 里 `dispose()`、`ValueNotifier` 监听回调、
-`Timer` 回调**禁止访问 `ref`**——Riverpod 3 的 `ref` 依赖 `BuildContext`，元素失活后
-会抛 `Using "ref" when a widget is about to or has been unmounted`；在 `dispose()`
-里抛错还会让紧随其后的 `removeListener` 不执行，造成监听器泄漏并二次报错。
-需要的服务一律在 `initState` 取好存成字段，并配合 `_disposed` / `mounted` 判断。
-原生侧注意：Android 使用 `local_auth` 必须让 `MainActivity` 继承 `FlutterFragmentActivity`
-并声明 `USE_BIOMETRIC`，改基类后需完整重建。
-
-**质量门禁**：提交前必须 `dart format .`、`flutter analyze`（0 error/warning）、`flutter test` 全部通过（当前 367 个用例）。
-
-**已知环境限制**：当前开发环境无法完成 `flutter build apk` / `flutter build ios`（Flutter SDK 缓存写入受限、maven 网络超时、Xcode 不完整），构建验证需在完整环境中执行。
+禁止：不搜索就新建公共 Service；凭函数名猜实现；
+不读实际表结构就写迁移；用 TODO 或空方法占位。
 
 <!-- aoci:begin -->
 ## AOCI 仓库认知

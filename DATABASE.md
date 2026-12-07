@@ -1,6 +1,6 @@
 # 数据库设计
 
-数据库文件：应用文档目录下 `zodiac_ops.db`，当前版本 `6`（V3.3.0）。
+数据库文件：应用文档目录下 `zodiac_ops.db`，当前 schema 版本 `7`（V3.3.1 引入，V3.3.2 未变更）。
 
 > 品牌更名为「工具匣」不改变数据库文件名与存储目录，避免系统把应用识别为全新安装。
 
@@ -8,6 +8,22 @@
 - 外键：`PRAGMA foreign_keys = ON`（在 `onConfigure` 中开启）
 - 所有时间字段：**UTC 毫秒时间戳（INTEGER）**，展示前转换为设备本地时间
 - 所有 SQL 使用参数绑定，不做字符串拼接
+
+## 0. 代码位置（V3.3.2）
+
+数据库结构定义已从 `app_database.dart` 拆出，**修改结构时按下列文件顺序处理**：
+
+| 文件 | 内容 |
+| --- | --- |
+| `lib/core/database/app_database.dart` | 打开/关闭与 `onCreate`/`onUpgrade`/`onDowngrade` 装配（94 行） |
+| `lib/core/database/schema/latest_schema.dart` | 全新安装的完整表结构 + 内置分类种子 |
+| `lib/core/database/schema/asset_schema.dart` | `assets` / `asset_import_batches` / `asset_task_links` 共享 DDL |
+| `lib/core/database/migrations/migration_registry.dart` | 版本 → 脚本登记与「缺脚本立即失败」 |
+| `lib/core/database/migrations/migration_v2..v7.dart` | 历史迁移（**不可改行为**） |
+| `lib/core/database/schema_v5/v6/v7.dart` | 各版本新增结构（既有实现，保持不变） |
+
+新增版本：`AppConstants.databaseVersion` +1 → 新建 `migration_vN.dart` →
+登记 registry → 同步 `latest_schema.dart` → 登记备份策略 → 补迁移测试。
 
 ## 1. 表关系
 

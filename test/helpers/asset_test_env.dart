@@ -7,7 +7,6 @@ import 'package:zodiac/features/assets/domain/services/asset_ai_parser.dart';
 import 'package:zodiac/features/assets/domain/services/asset_context_error.dart';
 import 'package:zodiac/features/assets/domain/services/asset_import_service.dart';
 import 'package:zodiac/features/assets/domain/services/asset_task_link_service.dart';
-import 'package:zodiac/features/ai_assistant/domain/ai_text_client.dart';
 
 import 'test_env.dart';
 
@@ -32,52 +31,6 @@ class AssetTestEnv {
   final AssetAiParser aiParser;
 
   Future<void> dispose() => base.dispose();
-}
-
-/// 可控的假 AI 客户端（旧 AiTextClient 接口，保留用于向后兼容的聊天测试）。
-class FakeAiTextClient implements AiTextClient {
-  FakeAiTextClient(String response) : responses = <String>[response];
-
-  FakeAiTextClient.sequence(this.responses);
-
-  /// 按调用次数依次返回；次数超出后重复最后一条。
-  List<String> responses;
-
-  String? lastSystemPrompt;
-  String? lastUserPrompt;
-  bool? lastJsonMode;
-  int callCount = 0;
-  String? finishReason;
-
-  /// 模拟推理模型：正文为空、内容放在 reasoning_content。
-  String reasoningContent = '';
-
-  /// 按调用次数指定 reasoning_content（优先于 [reasoningContent]）。
-  List<String> reasoningResponses = const <String>[];
-  Object? error;
-
-  @override
-  Future<AiTextResult> complete({
-    required String systemPrompt,
-    required String userPrompt,
-    bool jsonMode = false,
-  }) async {
-    callCount++;
-    lastSystemPrompt = systemPrompt;
-    lastUserPrompt = userPrompt;
-    lastJsonMode = jsonMode;
-    final thrown = error;
-    if (thrown != null) throw thrown;
-    final index = (callCount - 1).clamp(0, responses.length - 1);
-    final reasoning = callCount <= reasoningResponses.length
-        ? reasoningResponses[callCount - 1]
-        : reasoningContent;
-    return AiTextResult(
-      content: responses[index],
-      reasoningContent: reasoning,
-      finishReason: finishReason,
-    );
-  }
 }
 
 /// 可控的假资产 AI 客户端（V2 架构，实现 [AssetAiClient]）。
@@ -158,7 +111,6 @@ class FakeAssetAiClient implements AssetAiClient {
 /// 构造资产测试环境。
 Future<AssetTestEnv> createAssetTestEnv({
   AssetAiClient? aiClient,
-  FakeAiTextClient? legacyAiClient,
   DateTime Function()? clock,
 }) async {
   final base = await createTestEnv();

@@ -5,6 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../app/providers/app_providers.dart';
+// 明文密钥读取 Provider 不通过统一导出入口暴露，只能由 MFA 模块内部引用。
+import '../../../../app/providers/mfa_providers.dart'
+    show mfaSecretStoreProvider;
 import '../../../../app/router/route_path.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/exceptions/app_exception.dart';

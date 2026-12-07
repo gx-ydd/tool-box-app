@@ -1,5 +1,77 @@
 # 变更记录
 
+## [3.3.2] - 2026-12-07
+
+版本名称：架构重构与代码质量优化。
+
+不新增独立业务功能、不改数据库结构、不改包名/签名/渠道 ID。
+目标：让后续 AI 修改只读一个模块就能改对，降低上下文开销与回归风险。
+
+### 重构
+
+- **Provider 按模块拆分**：`app_providers.dart` 由 775 行/93 Provider
+  拆为 `database_/core_/notification_/task_/mfa_/knowledge_/workspace_/
+  toolbox_/ai_/asset_/backup_providers.dart`，原文件变为 36 行聚合导出；
+  敏感约束：`mfaSecretStoreProvider` 不进入统一导出，只能由 MFA 模块内部引用。
+- **任务服务按职责拆分**：`TaskService` 保留为门面（公开 API 不变），
+  内部拆为 `TaskDefinitionService`（定义增删改）、`TaskExecutionService`
+  （单次记录流转）、`TaskOccurrenceService`（周期滚动）、
+  `TaskNotificationCoordinator`（事务后通知）、`TaskRules`（纯校验）。
+- **AI 操作执行器按业务分发**：`AiOperationExecutor` 变为分发门面，
+  任务/知识分别由 `TaskOperationHandler` / `KnowledgeOperationHandler` 处理，
+  payload 解析与版本快照校验抽到 `AiOperationPayload`。
+- **聊天状态整理**：抽出 `ChatState`、`ChatContextBuilder`（System Prompt /
+  历史范围 / 标题）、`chatToolLabel`；`ChatNotifier` 只保留会话与流式协调。
+- **工具箱按工具拆分**：`dev_tools_pages`（967 行）/`network_tools_pages`（588）/
+  `security_tools_pages`（541）拆为 15 个独立工具目录；旧文件保留聚合导出，
+  路由与 moduleId 完全不变。
+- **数据库拆分**：`app_database.dart` 由 694 → 94 行，
+  DDL 移入 `schema/latest_schema.dart` + `schema/asset_schema.dart`，
+  迁移移入 `migrations/migration_v2..v7.dart` + `migration_registry.dart`；
+  迁移行为、降级拒绝、缺脚本失败机制全部保持。
+- **备份模块拆分**：`business_backup_service.dart` 由 1202 行拆出
+  `BackupRecord` / `BackupPreview` / `BackupRestoreResult` 模型、
+  `BackupRecordDao`、`BusinessBackupPolicy`（旧路径兼容导出）。
+- **Token 预算归位**：`AiTokenBudgetService` 从 `features/assets` 移到
+  `features/ai_assistant/domain/token_budget/`，消除 AI 反向依赖资产。
+
+### 清理
+
+- 删除从未使用的 `FeatureTile` 组件。
+- 删除遗留抽象 `ai_text_client.dart` 及测试里的 `FakeAiTextClient` /
+  `legacyAiClient` 参数（无任何用例使用）。
+- `prettyJson` 从工具页面尾部移入 `core/utils/json_utils.dart`。
+- 清理本次触及文件中的未使用 import。
+
+### 文档与规范
+
+- 重写 `AGENTS.md`（19 条约束，含 AI 修改工作流与禁止操作）。
+- 新增 `docs/MODULE_INDEX.md`、`SERVICE_CATALOG.md`、`PROVIDER_CATALOG.md`、
+  `ROUTE_CATALOG.md`、`BUSINESS_RULES.md`、`FEATURE_DEVELOPMENT_GUIDE.md`、
+  `docs/modules/`（TASKS / NOTIFICATIONS / ASSETS / OCR / AUTHENTICATOR /
+  KNOWLEDGE_BASE / AI_ASSISTANT / TOOLBOX / WORKSPACE / BACKUP）。
+- 新增模块级 `AGENTS.md`：`features/tasks`、`features/authenticator`、
+  `features/ai_assistant`、`core/database`。
+- 新增 `TECHNICAL_DEBT.md`（保留 V3.3.0 审计编号与 V3.3.1 修复状态）。
+- 更新 `README.md`、`ARCHITECTURE.md`、`DATABASE.md`、`SECURITY.md`。
+
+### 验证
+
+- `dart analyze`：0 issue。
+- `flutter test`：**556 例全部通过**（重构前 535 例，新增 21 例：
+  `architecture_guard_test.dart` 8 例 + `refactor_structure_test.dart` 13 例）。
+- 数据库迁移测试（v1→最新、v2→v3、v4→v5、v5→v6、版本降级保护）全部通过。
+- 安全回归：AI 出站守卫、MFA 锁定、密钥替换、备份恢复、日志脱敏用例全部通过。
+
+### 未完成（明确原因）
+
+- Android/iOS 构建与真机验收：本机 Flutter SDK 缓存写入受限、无 Xcode，
+  无法执行，未声称通过。
+- 大文件进一步拆分（`task_edit_page`、`knowledge_edit_page`、
+  `asset_ai_batch_processor`、`mfa_account_service`）：拆分收益低于风险，
+  见 `TECHNICAL_DEBT.md` TD-332-12 ~ 15。
+- CI、集成测试、运行时性能优化：任务文档明确留待 V3.3.3。
+
 ## [未发布] - 2026-12-05
 
 弹窗控制器生命周期与布局稳定性修复（不提升 `pubspec.yaml` 版本号，待发版时统一处理）。

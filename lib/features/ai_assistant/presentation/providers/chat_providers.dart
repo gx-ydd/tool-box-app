@@ -5,102 +5,24 @@ import '../../../../app/providers/app_providers.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/constants/storage_keys.dart';
 import '../../../../core/exceptions/app_exception.dart';
-import '../../../../core/utils/date_time_utils.dart';
 import '../../../../core/utils/id_utils.dart';
 import '../../../../core/utils/logger_utils.dart';
 import '../../data/dao/chat_dao.dart';
 import '../../data/models/ai_task_operation.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/chat_session.dart';
-import '../../domain/ai_prompts.dart';
-import '../../domain/ai_tool_registry.dart';
+import '../../domain/chat_context_builder.dart';
+import 'chat_state.dart';
+import 'chat_tool_labels.dart';
 
-/// AI 助手页面状态。
-class ChatState {
-  const ChatState({
-    this.messages = const <ChatMessage>[],
-    this.sessions = const <ChatSession>[],
-    this.operations = const <AiTaskOperation>[],
-    this.sessionId,
-    this.isGenerating = false,
-    this.errorMessage,
-    this.activeTool,
-    this.streamingMessageId,
-    this.noticeMessage,
-    this.executingOperationId,
-    this.configured = false,
-    this.privacyAccepted = true,
-    this.isLoading = true,
-  });
-
-  final List<ChatMessage> messages;
-  final List<ChatSession> sessions;
-
-  /// 当前会话内的 AI 操作计划（确认卡片数据来源）。
-  final List<AiTaskOperation> operations;
-  final String? sessionId;
-  final bool isGenerating;
-  final String? errorMessage;
-
-  /// 当前正在执行的本地工具（用于展示"正在查询本地任务"）。
-  final String? activeTool;
-  final String? streamingMessageId;
-
-  /// 操作成功后的提示文案（非错误）。
-  final String? noticeMessage;
-
-  /// 正在执行的操作计划 ID，用于禁用重复点击。
-  final String? executingOperationId;
-  final bool configured;
-  final bool privacyAccepted;
-  final bool isLoading;
-
-  bool get isEmpty => messages.isEmpty;
-
-  List<AiTaskOperation> operationsOf(String messageId) => operations
-      .where((operation) => operation.messageId == messageId)
-      .toList(growable: false);
-
-  ChatState copyWith({
-    List<ChatMessage>? messages,
-    List<ChatSession>? sessions,
-    List<AiTaskOperation>? operations,
-    String? Function()? sessionId,
-    bool? isGenerating,
-    String? Function()? errorMessage,
-    String? Function()? activeTool,
-    String? Function()? streamingMessageId,
-    String? Function()? noticeMessage,
-    String? Function()? executingOperationId,
-    bool? configured,
-    bool? privacyAccepted,
-    bool? isLoading,
-  }) {
-    return ChatState(
-      messages: messages ?? this.messages,
-      sessions: sessions ?? this.sessions,
-      operations: operations ?? this.operations,
-      sessionId: sessionId != null ? sessionId() : this.sessionId,
-      isGenerating: isGenerating ?? this.isGenerating,
-      errorMessage: errorMessage != null ? errorMessage() : this.errorMessage,
-      activeTool: activeTool != null ? activeTool() : this.activeTool,
-      streamingMessageId: streamingMessageId != null
-          ? streamingMessageId()
-          : this.streamingMessageId,
-      noticeMessage: noticeMessage != null
-          ? noticeMessage()
-          : this.noticeMessage,
-      executingOperationId: executingOperationId != null
-          ? executingOperationId()
-          : this.executingOperationId,
-      configured: configured ?? this.configured,
-      privacyAccepted: privacyAccepted ?? this.privacyAccepted,
-      isLoading: isLoading ?? this.isLoading,
-    );
-  }
-}
+export 'chat_state.dart';
+export 'chat_tool_labels.dart';
 
 /// AI 对话状态管理：负责会话、消息、流式输出与工具调用提示。
+///
+/// V3.3.2 起把「上下文组装」交给 [ChatContextBuilder]、把文案交给
+/// [chatToolLabel]，本类只保留会话生命周期与流式请求的协调。
+/// 业务写入仍然只能通过操作计划 + 用户确认完成。
 class ChatNotifier extends Notifier<ChatState> {
   CancelToken? _cancelToken;
 
@@ -112,6 +34,8 @@ class ChatNotifier extends Notifier<ChatState> {
     Future<void>.microtask(initialize);
     return const ChatState();
   }
+
+  ChatContextBuilder get _context => ref.read(chatContextBuilderProvider);
 
   Future<void> initialize() async {
     final configRepository = ref.read(aiConfigRepositoryProvider);
@@ -239,7 +163,7 @@ class ChatNotifier extends Notifier<ChatState> {
     if (sessionId == null) {
       final session = ChatSession(
         id: IdUtils.next(),
-        title: _deriveTitle(content),
+        title: ChatContextBuilder.deriveTitle(content),
         createdAt: now,
         updatedAt: now,
       );
@@ -248,7 +172,7 @@ class ChatNotifier extends Notifier<ChatState> {
       sessions = <ChatSession>[session, ...sessions];
     }
 
-    final history = _buildHistory(state.messages);
+    final history = ChatContextBuilder.buildHistory(state.messages);
 
     final userMessage = ChatMessage(
       id: IdUtils.next(),
@@ -284,7 +208,7 @@ class ChatNotifier extends Notifier<ChatState> {
 
     _cancelToken = CancelToken();
     final timezone = ref.read(timezoneServiceProvider);
-    final categorySummary = await _buildCategorySummary();
+    final categorySummary = await _context.buildCategorySummary();
 
     try {
       final reply = await ref
@@ -292,7 +216,7 @@ class ChatNotifier extends Notifier<ChatState> {
           .run(
             config: config,
             apiKey: apiKey.trim(),
-            systemPrompt: _buildSystemPrompt(
+            systemPrompt: ChatContextBuilder.buildSystemPrompt(
               timezoneName: timezone.name,
               categorySummary: categorySummary,
               contextNote: contextNote,
@@ -458,42 +382,6 @@ class ChatNotifier extends Notifier<ChatState> {
     }
   }
 
-  String _buildSystemPrompt({
-    required String timezoneName,
-    required String? categorySummary,
-    String? contextNote,
-  }) {
-    final base = AiPrompts.system(
-      now: DateTime.now(),
-      weekday: DateTimeUtils.weekdayLabel(DateTime.now().weekday),
-      timezone: timezoneName,
-      categorySummary: categorySummary,
-    );
-    if (contextNote == null || contextNote.trim().isEmpty) return base;
-    return '$base\n\n当前页面上下文（由本地应用注入，仅包含业务对象 ID）：\n'
-        '${contextNote.trim()}\n'
-        '如需读取对象内容，必须调用本地查询工具；查不到时必须如实说明。';
-  }
-
-  Future<String?> _buildCategorySummary() async {
-    try {
-      final categories = await ref
-          .read(localTaskQueryServiceProvider)
-          .categories();
-      if (categories.isEmpty) return null;
-      final buffer = StringBuffer();
-      for (final item in categories) {
-        buffer.writeln(
-          '- ${item['name']}（id=${item['category_id']}）：${item['strategy_label']}',
-        );
-      }
-      return buffer.toString();
-    } on Object catch (error) {
-      LoggerUtils.w('构建分类摘要失败：$error');
-      return null;
-    }
-  }
-
   // -------------------------------------------------------------- 内部方法
 
   void _appendDelta(String messageId, String delta) {
@@ -526,105 +414,7 @@ class ChatNotifier extends Notifier<ChatState> {
 
   void _onToolCall(String toolName) {
     if (!ref.mounted) return;
-    state = state.copyWith(activeTool: () => _toolLabel(toolName));
-  }
-
-  String _toolLabel(String name) {
-    switch (name) {
-      case AiToolRegistry.getTodayTasks:
-        return '正在查询今日任务…';
-      case AiToolRegistry.getTasksByDate:
-      case AiToolRegistry.getTasksByDateRange:
-        return '正在查询指定日期的任务…';
-      case AiToolRegistry.getOverdueTasks:
-        return '正在查询逾期任务…';
-      case AiToolRegistry.getPendingTasks:
-        return '正在查询待处理任务…';
-      case AiToolRegistry.searchTasks:
-        return '正在搜索任务…';
-      case AiToolRegistry.getTaskStatistics:
-        return '正在统计任务完成情况…';
-      case AiToolRegistry.getPlannedRecurringTasks:
-        return '正在推算周期任务计划…';
-      case AiToolRegistry.getTaskDetails:
-        return '正在查询任务详情…';
-      case AiToolRegistry.getTaskCategories:
-      case AiToolRegistry.getCategoryDetails:
-      case AiToolRegistry.getCategoryDefaultReminder:
-        return '正在查询任务分类…';
-      case AiToolRegistry.prepareCreateTask:
-      case AiToolRegistry.prepareBatchCreateTasks:
-        return '正在准备新增任务计划…';
-      case AiToolRegistry.prepareUpdateTask:
-        return '正在准备修改任务计划…';
-      case AiToolRegistry.prepareDeleteTask:
-      case AiToolRegistry.prepareBatchDeleteTasks:
-        return '正在准备删除任务计划…';
-      case AiToolRegistry.prepareCompleteTask:
-        return '正在准备完成操作…';
-      case AiToolRegistry.prepareSnoozeTask:
-        return '正在准备延迟操作…';
-      case AiToolRegistry.prepareCreateNextTask:
-      case AiToolRegistry.prepareCompleteAndCreateNext:
-        return '正在准备下次待办计划…';
-      case AiToolRegistry.getKnowledgeCategories:
-        return '正在查询知识分类…';
-      case AiToolRegistry.searchKnowledge:
-        return '正在检索知识库…';
-      case AiToolRegistry.getKnowledgeDocument:
-      case AiToolRegistry.getRelatedKnowledge:
-        return '正在读取知识文档…';
-      case AiToolRegistry.getAssetRelatedKnowledge:
-      case AiToolRegistry.getTaskRelatedKnowledge:
-        return '正在查询相关知识…';
-      case AiToolRegistry.prepareCreateKnowledge:
-        return '正在准备新增知识计划…';
-      case AiToolRegistry.prepareUpdateKnowledge:
-        return '正在准备修改知识计划…';
-      case AiToolRegistry.prepareDeleteKnowledge:
-        return '正在准备删除知识计划…';
-      case AiToolRegistry.prepareCreateTaskFromKnowledge:
-        return '正在准备知识转任务计划…';
-      case AiToolRegistry.prepareLinkKnowledgeToAsset:
-      case AiToolRegistry.prepareLinkKnowledgeToTask:
-        return '正在准备知识关联计划…';
-      default:
-        return AppStrings.queryingTasks;
-    }
-  }
-
-  List<Map<String, dynamic>> _buildHistory(List<ChatMessage> messages) {
-    final finished = messages
-        .where(
-          (item) =>
-              item.role == ChatRole.user || item.role == ChatRole.assistant,
-        )
-        .where(
-          (item) =>
-              item.status == ChatMessageStatus.done ||
-              item.status == ChatMessageStatus.stopped,
-        )
-        .where((item) => item.content.trim().isNotEmpty)
-        .toList(growable: false);
-
-    final recent = finished.length > 20
-        ? finished.sublist(finished.length - 20)
-        : finished;
-
-    return recent
-        .map(
-          (item) => <String, dynamic>{
-            'role': item.role.wire,
-            'content': item.content,
-          },
-        )
-        .toList(growable: false);
-  }
-
-  String _deriveTitle(String content) {
-    final singleLine = content.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (singleLine.length <= 20) return singleLine;
-    return '${singleLine.substring(0, 20)}…';
+    state = state.copyWith(activeTool: () => chatToolLabel(toolName));
   }
 }
 

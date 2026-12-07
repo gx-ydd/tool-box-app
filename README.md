@@ -10,9 +10,15 @@
 
 ## 版本概览
 
-- **V3.3.1（当前）**：应用体积与存储空间专项优化。修复 Release 构建（R8 规则），
-  提供分架构 APK（ARM64 41.81 MiB）与 AAB（83.82 MiB）；新增临时文件生命周期管理、
-  启动存储维护与设置页「存储空间」统计/清理。详见
+- **V3.3.2（当前）**：架构重构与代码质量优化。不新增业务功能、不改数据库结构：
+  Provider 按模块拆分（775 行 → 10 个文件 + 聚合导出）、`TaskService` 与
+  `AiOperationExecutor` 按职责拆分、工具箱 15 个工具独立成目录、
+  `app_database`（694 → 94 行）与备份服务拆分；新增架构守卫测试与
+  `AGENTS.md` + `docs/` 模块索引。详见 [CHANGELOG.md](CHANGELOG.md) 与
+  [audit_v3.3.2/00_REFACTOR_SUMMARY.md](audit_v3.3.2/00_REFACTOR_SUMMARY.md)。
+- **V3.3.1**：数据安全与核心缺陷修复（降级保护、AI 出站过滤、MFA 锁定、
+  备份一致性），并完成应用体积与存储空间优化（ARM64 APK 41.81 MiB）。详见
+  [V3.3.1_FIX_REPORT.md](V3.3.1_FIX_REPORT.md)、
   [APP_SIZE_OPTIMIZATION_REPORT.md](APP_SIZE_OPTIMIZATION_REPORT.md)。
 - **V3.3.0**：品牌由「运维任务」升级为「工具匣」，底部导航调整为
   **待办 / 工作 / 知识库**并默认进入待办；工作页只展示用户添加的「我的工具」，
@@ -205,13 +211,13 @@ lib/
 ├── main.dart                     # 启动引导：数据库/时区/存储/通知初始化
 ├── app/
 │   ├── app.dart                  # MaterialApp.router、主题、本地化
-│   ├── providers/app_providers.dart   # 依赖注入（数据库、DAO、服务、AI 操作）
+│   ├── providers/                # 依赖装配（按模块拆分，app_providers 只做聚合导出）
 │   ├── router/                   # go_router 配置与路径常量
 │   ├── theme/                    # Material 3 主题与状态语义色
 │   └── presentation/             # 主框架、通知与生命周期协调器
 ├── core/
 │   ├── constants/                # 常量、文案、存储键
-│   ├── database/                 # SQLite 建表、种子分类与 v1→v2→v3 迁移
+│   ├── database/                 # 打开/迁移入口；schema/ 与 migrations/ 分版本维护
 │   ├── exceptions/               # 统一异常模型
 │   ├── services/                 # 通知、时区、配置、安全存储、图片、OCR、系统设置跳转
 │   ├── models/                   # OCR 结果模型（与识别引擎解耦）
@@ -225,7 +231,7 @@ lib/
     │   └── presentation/         # 页面、providers、组件（分类选择、生成弹窗）
     ├── ai_assistant/
     │   ├── data/                 # 会话、操作计划模型与 DAO、配置仓储
-    │   ├── domain/               # OpenAI 客户端、工具注册、校验/执行/计划服务、文本补全
+    │   ├── domain/               # OpenAI 客户端、工具注册、操作分发、Token 预算
     │   └── presentation/         # 聊天页、确认卡片、配置页、providers
     ├── assets/                   # V3：IT 资产
     │   ├── data/                 # 资产 / 识别批次 / 任务关联模型、DAO、仓储

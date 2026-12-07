@@ -8,6 +8,12 @@
 > 通知渠道 ID 全部保持不变；应用改名为「工具匣」只影响用户可见文案。
 > 新增的「常用分类」表只存分类 ID 与排序，不含任何文档正文或敏感数据。
 
+> **V3.3.2 说明**：本次为纯结构重构，安全机制未变更——数据库降级保护、
+> AI 出站唯一出口（`OpenAiClient` + `AiOutboundGuard`）、MFA 锁定会话、
+> 密钥引用四阶段替换、备份一致性、日志脱敏全部保持，并由
+> `test/architecture_guard_test.dart` 增加「AI 不得接触 MFA 密钥 / 统一入口不得
+> 导出密钥 Provider」两条自动检查。
+>
 > **V3.3.1 安全变更**（详见 [V3.3.1_SECURITY_REPORT.md](V3.3.1_SECURITY_REPORT.md)）：
 > - AI 出站统一由 `AiOutboundGuard` 检查，覆盖聊天输入、历史、System Prompt、
 >   OCR 数据与工具返回值；用户输入命中明确凭证时阻止发送；

@@ -55,6 +55,12 @@ ReminderStrategyService ── 分类策略 → 具体提醒时间；到期时�
 
 ### 2.4 业务服务（`TaskService`）
 
+`TaskService` 是任务业务**唯一门面**；V3.3.2 起内部按职责拆分为
+`TaskDefinitionService`（定义增删改/停止重复）、`TaskExecutionService`
+（单次记录完成/延迟/改期/取消）、`TaskOccurrenceService`（周期滚动）、
+`TaskNotificationCoordinator`（事务后通知）、`TaskRules`（纯校验）。
+公开方法与事务边界保持不变。
+
 负责所有写操作，并保证：
 
 - 「执行记录 + 操作日志」在同一事务内提交；
@@ -276,3 +282,55 @@ lib/features/knowledge_base/
   用户清空后不再重写。
 - **首屏性能**：工作页只查询已添加工具；知识库首页固定 3 条 SQL（入口、分类、计数聚合），
   不递归加载全部层级，最近编辑数量受配置限制。
+
+## V3.3.2 架构重构
+
+本次不新增业务功能、不改数据库结构，只做「让下次修改更容易」的结构调整。
+
+### Provider 分层
+
+```text
+lib/app/providers/
+├── app_providers.dart          聚合导出（36 行，hide mfaSecretStoreProvider）
+├── database_providers.dart     数据库实例 + 19 个 DAO
+├── core_providers.dart         时区/存储/加密/文件/图片/OCR
+├── notification_providers.dart 通知、调度、对账、权限状态
+├── task_providers.dart         任务门面、分类、周期
+├── mfa_providers.dart          MFA 密钥/锁定/账号/备份
+├── knowledge_providers.dart    知识库文档/分类/搜索/附件
+├── workspace_providers.dart    工作台入口
+├── toolbox_providers.dart      工具箱与 SSL
+├── ai_providers.dart           AI 客户端/工具/操作/上下文
+├── asset_providers.dart        资产识别链路
+└── backup_providers.dart       业务备份
+```
+
+依赖只能自下而上；反向 import 由评审与 `test/architecture_guard_test.dart` 把关。
+
+### 数据库与备份拆分
+
+```text
+core/database/
+├── app_database.dart            94 行：open/close + 三条回调
+├── schema/latest_schema.dart    全新安装建表
+├── schema/asset_schema.dart     资产三表共享 DDL
+└── migrations/                  migration_registry + v2..v7
+
+features/backup/
+├── data/models/                 backup_record / preview / restore_result
+├── data/dao/backup_record_dao.dart
+├── domain/backup_policy_registry.dart
+└── domain/services/business_backup_service.dart
+```
+
+### 工具箱
+
+`features/toolbox/{developer_tools|network_tools|security_tools}/{tool}/`
+每个工具一个目录；旧的三合一页面文件保留为聚合导出（≤10 行），
+路由与 moduleId 未变。
+
+### 架构守卫
+
+`test/architecture_guard_test.dart` 校验：core 不反向依赖、页面不直连数据库、
+AI 不接触 MFA 密钥、统一入口不导出密钥 Provider、迁移版本齐全、
+工具页面保持拆分状态。
