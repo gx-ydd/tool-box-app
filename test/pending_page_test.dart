@@ -8,6 +8,7 @@ import 'package:zodiac/features/tasks/data/models/task_instance.dart';
 import 'package:zodiac/features/tasks/data/models/task_query.dart';
 import 'package:zodiac/features/tasks/domain/services/task_grouping_service.dart';
 import 'package:zodiac/features/tasks/presentation/providers/task_list_providers.dart';
+import 'helpers/l10n_test_env.dart';
 
 /// 固定返回预置数据的通知器，避免组件测试依赖数据库。
 class _FakePendingNotifier extends PendingTasksNotifier {
@@ -63,7 +64,13 @@ Widget wrap(Widget child, PendingTasksState state) {
     overrides: [
       pendingTasksProvider.overrideWith(() => _FakePendingNotifier(state)),
     ],
-    child: MaterialApp(theme: AppTheme.light(), home: child),
+    child: MaterialApp(
+      locale: chineseTestLocale,
+      localizationsDelegates: testLocalizationsDelegates,
+      supportedLocales: testSupportedLocales,
+      theme: AppTheme.light(),
+      home: child,
+    ),
   );
 }
 

@@ -4,9 +4,11 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../app/providers/app_providers.dart';
 import '../../../../app/theme/app_theme.dart';
-import '../../../../core/constants/app_strings.dart';
 import '../../../../core/exceptions/app_exception.dart';
+import '../../../../core/localization/l10n_context.dart';
 import '../../../../core/registry/feature_descriptor.dart';
+import '../../../../core/registry/feature_localization.dart';
+import '../../../../l10n/generated/app_localizations.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../../../../core/widgets/app_states.dart';
 import '../widgets/feature_icon.dart';
@@ -87,7 +89,9 @@ class _MoreToolsPageState extends ConsumerState<MoreToolsPage> {
       });
       showAppSnack(
         context,
-        added ? AppStrings.toolAddedTip : AppStrings.toolRemovedTip,
+        added
+            ? context.l10n.workspaceToolAddedTip
+            : context.l10n.workspaceToolRemovedTip,
       );
     } on AppException catch (error) {
       if (mounted) showAppSnack(context, error.message, isError: true);
@@ -106,14 +110,23 @@ class _MoreToolsPageState extends ConsumerState<MoreToolsPage> {
     await context.push(entry.descriptor.route);
   }
 
-  List<FeatureEntry> get _visible {
+  /// 按当前语言显示名称、描述与关键词过滤。
+  ///
+  /// 关键词里保留了英文技术别名（`json`、`ssl`、`totp`…），
+  /// 因此切到英文后仍可按技术名搜索。
+  List<FeatureEntry> _visible(AppLocalizations l10n) {
     final keyword = _keyword.trim().toLowerCase();
     if (keyword.isEmpty) return _entries;
     return _entries
         .where((entry) {
           final descriptor = entry.descriptor;
-          if (descriptor.name.toLowerCase().contains(keyword)) return true;
-          if (descriptor.description.toLowerCase().contains(keyword)) {
+          if (descriptor.displayName(l10n).toLowerCase().contains(keyword)) {
+            return true;
+          }
+          if (descriptor
+              .displayDescription(l10n)
+              .toLowerCase()
+              .contains(keyword)) {
             return true;
           }
           return descriptor.keywords.any(
@@ -125,16 +138,17 @@ class _MoreToolsPageState extends ConsumerState<MoreToolsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final addedCount = _entries.where((entry) => entry.isFavorite).length;
     return Scaffold(
       appBar: AppBar(
-        title: const Text(AppStrings.moreToolsTitle),
+        title: Text(l10n.moreToolsTitle),
         actions: <Widget>[
           Padding(
             padding: const EdgeInsets.only(right: AppSpacing.md),
             child: Center(
               child: Text(
-                '已添加 $addedCount 个',
+                l10n.moreToolsAddedCount(addedCount),
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -156,7 +170,7 @@ class _MoreToolsPageState extends ConsumerState<MoreToolsPage> {
               controller: _search,
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
-                hintText: AppStrings.toolsSearchHint,
+                hintText: l10n.moreToolsSearchHint,
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 suffixIcon: _search.text.isEmpty
                     ? null
@@ -171,25 +185,27 @@ class _MoreToolsPageState extends ConsumerState<MoreToolsPage> {
               onChanged: (value) => setState(() => _keyword = value),
             ),
           ),
-          Expanded(child: _buildBody()),
+          Expanded(child: _buildBody(l10n)),
         ],
       ),
     );
   }
 
-  Widget _buildBody() {
-    if (_loading) return const LoadingView(message: '正在加载工具…');
+  Widget _buildBody(AppLocalizations l10n) {
+    if (_loading) return LoadingView(message: l10n.moreToolsLoading);
     if (_error != null) {
       return ErrorState(message: _error!, onRetry: _load);
     }
-    final visible = _visible;
+    final visible = _visible(l10n);
     if (visible.isEmpty) {
       return EmptyState(
         icon: Icons.search_off_rounded,
-        title: _keyword.trim().isEmpty ? '暂无可用工具' : '没有匹配的工具',
+        title: _keyword.trim().isEmpty
+            ? l10n.moreToolsEmptyTitle
+            : l10n.moreToolsNoMatchTitle,
         message: _keyword.trim().isEmpty
-            ? '请检查应用是否完整安装后重试'
-            : '试试「证书」「备份」「JSON」等关键词',
+            ? l10n.moreToolsEmptyMessage
+            : l10n.moreToolsNoMatchMessage,
       );
     }
     final byGroup = <FeatureGroup, List<FeatureEntry>>{};
@@ -214,7 +230,10 @@ class _MoreToolsPageState extends ConsumerState<MoreToolsPage> {
       ),
       children: <Widget>[
         for (final group in byGroup.keys) ...<Widget>[
-          _GroupHeader(label: group.label, count: byGroup[group]!.length),
+          _GroupHeader(
+            label: localizedFeatureGroup(group, l10n),
+            count: byGroup[group]!.length,
+          ),
           for (final entry in byGroup[group]!)
             _ToolRow(
               entry: entry,
@@ -271,6 +290,7 @@ class _ToolRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     final descriptor = entry.descriptor;
     final added = entry.isFavorite;
     return Card(
@@ -286,7 +306,7 @@ class _ToolRow extends StatelessWidget {
           children: <Widget>[
             Flexible(
               child: Text(
-                descriptor.name,
+                descriptor.displayName(l10n),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -308,7 +328,7 @@ class _ToolRow extends StatelessWidget {
           ],
         ),
         subtitle: Text(
-          descriptor.description,
+          descriptor.displayDescription(l10n),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: theme.textTheme.bodySmall,
@@ -323,7 +343,7 @@ class _ToolRow extends StatelessWidget {
             : TextButton(
                 onPressed: onToggle,
                 child: Text(
-                  added ? AppStrings.toolRemove : AppStrings.toolAdd,
+                  added ? l10n.toolRemove : l10n.toolAdd,
                   style: TextStyle(
                     color: added
                         ? theme.colorScheme.onSurfaceVariant

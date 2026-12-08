@@ -1,4 +1,4 @@
-package com.example.zodiac
+package io.github.zgx.toolbox
 
 import android.app.ActivityManager
 import android.app.AlarmManager

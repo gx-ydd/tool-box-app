@@ -30,7 +30,7 @@
            的备份与设备迁移规则，统一整体排除；
          - 换机请使用应用内「数据备份与恢复」的加密备份。 -->
     <application
-        android:label="工具匣"
+        android:label="@string/app_name"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"

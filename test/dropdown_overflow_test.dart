@@ -7,6 +7,7 @@ import 'package:zodiac/features/knowledge_base/data/models/knowledge_document.da
 import 'package:zodiac/features/knowledge_base/presentation/pages/knowledge_edit_page.dart';
 
 import 'helpers/test_env.dart';
+import 'helpers/l10n_test_env.dart';
 
 /// 下拉框溢出回归。
 ///
@@ -40,6 +41,9 @@ void main() {
           storageServiceProvider.overrideWithValue(env.storageService),
         ],
         child: MaterialApp(
+          locale: chineseTestLocale,
+          localizationsDelegates: testLocalizationsDelegates,
+          supportedLocales: testSupportedLocales,
           theme: AppTheme.light(),
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(

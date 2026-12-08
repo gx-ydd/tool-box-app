@@ -29,6 +29,7 @@ export 'backup_providers.dart';
 export 'core_providers.dart';
 export 'database_providers.dart';
 export 'knowledge_providers.dart';
+export 'locale_providers.dart';
 export 'mfa_providers.dart' hide mfaSecretStoreProvider;
 export 'notification_providers.dart';
 export 'task_providers.dart';

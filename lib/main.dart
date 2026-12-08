@@ -8,8 +8,12 @@ import 'app/app.dart';
 import 'app/providers/app_providers.dart';
 import 'app/services/startup_maintenance_service.dart';
 import 'core/constants/app_constants.dart';
+import 'core/constants/storage_keys.dart';
 import 'core/database/app_database.dart';
 import 'core/exceptions/app_exception.dart';
+import 'core/localization/app_l10n.dart';
+import 'core/localization/app_locale.dart';
+import 'core/localization/locale_resolver.dart';
 import 'core/services/app_settings_service.dart';
 import 'core/services/notification_service.dart';
 import 'core/services/secure_storage_service.dart';
@@ -37,8 +41,10 @@ Future<void> main() async {
 
   LoggerUtils.configure(enableVerbose: kDebugMode);
   _installGlobalErrorHandlers();
+  // 日期/时间本地化数据：中英文都需要预加载，切换语言时不重新初始化。
   await initializeDateFormatting('zh_CN');
-  Intl.defaultLocale = 'zh_CN';
+  initializeDateFormatting('en_US');
+  Intl.defaultLocale = 'en_US';
 
   try {
     final database = await AppDatabase.open();
@@ -51,6 +57,9 @@ Future<void> main() async {
     // 启动维护与运行期识别流程共用同一个临时文件登记实例，
     // 保证「正在使用的文件不清理」在整条链路上一致生效。
     final tempFileService = TempFileService();
+
+    // 语言必须在通知服务初始化之前确定：通知文案、渠道描述都在此之后生成。
+    _applyStartupLocale(storageService);
 
     // 常用入口初始化：必须在数据库就绪后执行，且失败不能阻塞启动。
     await _initializeDefaultShortcuts(database, storageService);
@@ -86,10 +95,29 @@ Future<void> main() async {
     // 界面只展示业务可读提示；原始异常与堆栈只进日志。
     runApp(
       BootstrapErrorApp(
-        message: userMessageOf(error, fallback: '应用初始化失败，请重启后重试'),
+        message: userMessageOf(
+          error,
+          fallback: AppL10n.strings.errorBootstrapFailed,
+        ),
       ),
     );
   }
+}
+
+/// 依据用户语言偏好与系统语言确定启动语言。
+///
+/// 必须在通知服务初始化之前执行：通知渠道描述、提醒标题都在启动阶段生成，
+/// 晚于此处会把上一语言的文案写进已注册的通知。
+void _applyStartupLocale(StorageService storage) {
+  final preference = AppLocalePreference.fromWire(
+    storage.getString(StorageKeys.appLocale),
+  );
+  final locale = LocaleResolver.effectiveLocale(
+    preference: preference,
+    platformLocales: WidgetsBinding.instance.platformDispatcher.locales,
+  );
+  AppL10n.sync(locale);
+  Intl.defaultLocale = AppL10n.locale.toLanguageTag();
 }
 
 /// 安装全局异常处理。

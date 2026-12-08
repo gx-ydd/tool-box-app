@@ -681,10 +681,14 @@ class BusinessBackupService {
         tagBase64: (document['authentication_tag'] as String?) ?? '',
       ),
       password: password,
+      // AAD 必须用备份文件头记录的版本重建：用当前版本会把升级后的
+      // 旧备份判定为「文件已损坏/被篡改」。
       aad: _buildAad(
         formatVersion: formatVersion,
         createdAt: createdAt,
         totalItems: totalItems,
+        appVersion:
+            (document['app_version'] as String?) ?? AppConstants.appVersion,
       ),
     );
     final decoded = jsonDecode(utf8.decode(plaintext));
@@ -821,12 +825,17 @@ class BusinessBackupService {
     }
   }
 
+  /// 构造 AAD。
+  ///
+  /// 加密用当前应用版本，解密必须用**文件头记录的版本**，
+  /// 否则跨版本恢复会因 AAD 不一致而校验失败。
   List<int> _buildAad({
     required int formatVersion,
     required DateTime createdAt,
     required int totalItems,
+    String? appVersion,
   }) => utf8.encode(
-    '$format|$formatVersion|$backupType|${AppConstants.appVersion}|'
+    '$format|$formatVersion|$backupType|${appVersion ?? AppConstants.appVersion}|'
     '${DateTimeUtils.toUtcMs(createdAt)}|$totalItems',
   );
 

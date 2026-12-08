@@ -1,0 +1,7 @@
+/* 简体中文应用显示名称与权限用途说明。 */
+"CFBundleDisplayName" = "工具匣";
+"CFBundleName" = "ToolBox";
+"NSCameraUsageDescription" = "用于拍摄服务器、证书等 IT 资产信息，并在本机离线完成文字识别";
+"NSPhotoLibraryUsageDescription" = "用于选择资产控制台截图，并在本机离线完成文字识别";
+"NSPhotoLibraryAddUsageDescription" = "用于保存裁剪后的资产截图";
+"NSFaceIDUsageDescription" = "用于解锁虚拟验证器并生成动态验证码；生物识别只在本机进行，不会上传任何数据";

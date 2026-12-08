@@ -6,9 +6,10 @@ import '../../../../app/providers/app_providers.dart';
 import '../../../../app/router/route_path.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/constants/app_constants.dart';
-import '../../../../core/constants/app_strings.dart';
 import '../../../../core/exceptions/app_exception.dart';
+import '../../../../core/localization/l10n_context.dart';
 import '../../../../core/registry/feature_descriptor.dart';
+import '../../../../core/registry/feature_localization.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../../../../core/widgets/app_states.dart';
 import '../providers/workspace_providers.dart';
@@ -69,7 +70,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
       await ref.read(workspaceShortcutServiceProvider).remove(entry.moduleId);
       await _refresh();
       if (!mounted) return;
-      showAppSnack(context, AppStrings.toolRemovedTip);
+      showAppSnack(context, context.l10n.workspaceToolRemovedTip);
     } on AppException catch (error) {
       if (mounted) showAppSnack(context, error.message, isError: true);
     }
@@ -89,11 +90,13 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
   }
 
   Future<void> _resetLayout() async {
+    final l10n = context.l10n;
     final confirmed = await showConfirmDialog(
       context,
-      title: AppStrings.resetToolLayout,
-      message: AppStrings.resetToolLayoutConfirm,
-      confirmText: AppStrings.resetToolLayout,
+      title: l10n.workspaceRestoreDefault,
+      message: l10n.workspaceRestoreDefaultConfirm,
+      confirmText: l10n.workspaceRestoreDefault,
+      destructive: true,
     );
     if (!confirmed) return;
     await ref.read(workspaceShortcutServiceProvider).resetToDefaults();
@@ -105,6 +108,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     final overview = ref.watch(workspaceOverviewProvider);
     final shortcuts = ref.watch(workspaceShortcutsProvider);
     final trimHint = ref.watch(workspaceTrimHintProvider);
@@ -112,15 +116,15 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(AppStrings.workspaceTitle),
+        title: Text(l10n.workspaceTitle),
         actions: <Widget>[
           IconButton(
-            tooltip: AppStrings.moreTools,
+            tooltip: l10n.workspaceMoreTools,
             onPressed: _openMoreTools,
             icon: const Icon(Icons.widgets_outlined),
           ),
           IconButton(
-            tooltip: AppStrings.settings,
+            tooltip: l10n.settingsTitle,
             onPressed: () async {
               await context.push(RoutePath.settings);
               await _refresh();
@@ -145,22 +149,20 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
                 data: (value) => _OverviewRow(overview: value),
                 loading: () => const SizedBox(height: 76, child: LoadingView()),
                 error: (error, _) => ErrorState(
-                  message: '概览加载失败，请稍后重试',
+                  message: l10n.workspaceOverviewFailed,
                   onRetry: () => ref.invalidate(workspaceOverviewProvider),
                 ),
               ),
               const SizedBox(height: AppSpacing.lg),
             ],
             _SectionHeader(
-              title: AppStrings.myTools,
+              title: l10n.workspaceMyTools,
               // 编辑模式下一律保留「完成」按钮，避免清空全部入口后困在编辑态。
               trailing: _editing || !(shortcuts.value?.isEmpty ?? true)
                   ? TextButton(
                       onPressed: () => setState(() => _editing = !_editing),
                       child: Text(
-                        _editing
-                            ? AppStrings.toolsManageDone
-                            : AppStrings.toolsManageMode,
+                        _editing ? l10n.commonDone : l10n.workspaceEditTools,
                       ),
                     )
                   : null,
@@ -169,7 +171,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
               Padding(
                 padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                 child: Text(
-                  AppStrings.toolsManageHint,
+                  l10n.workspaceEditHint,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -186,7 +188,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
               ),
               loading: () => const SizedBox(height: 180, child: LoadingView()),
               error: (error, _) => ErrorState(
-                message: '工具入口加载失败，请稍后重试',
+                message: l10n.workspaceToolsFailed,
                 onRetry: () => ref.invalidate(workspaceShortcutsProvider),
               ),
             ),
@@ -194,7 +196,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
               Padding(
                 padding: const EdgeInsets.only(top: AppSpacing.md),
                 child: Text(
-                  AppStrings.shortcutsTooManyTip,
+                  l10n.workspaceTooManyHint,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -206,7 +208,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
                 child: TextButton.icon(
                   onPressed: _resetLayout,
                   icon: const Icon(Icons.restart_alt_rounded, size: 16),
-                  label: const Text(AppStrings.resetToolLayout),
+                  label: Text(l10n.workspaceRestoreDefault),
                 ),
               ),
             ],
@@ -238,6 +240,7 @@ class _ToolGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     final total = entries.length + 1;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -256,12 +259,12 @@ class _ToolGrid extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  AppStrings.myToolsEmptyTitle,
+                  l10n.workspaceNoToolsTitle,
                   style: theme.textTheme.titleSmall,
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  AppStrings.myToolsEmptyMessage,
+                  l10n.workspaceNoToolsMessage,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -344,6 +347,7 @@ class _ShortcutTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     final descriptor = entry.descriptor;
     return InkWell(
       borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
@@ -374,7 +378,7 @@ class _ShortcutTile extends StatelessWidget {
                 const SizedBox(height: 6),
                 Flexible(
                   child: Text(
-                    descriptor.name,
+                    descriptor.displayName(l10n),
                     maxLines: 2,
                     textAlign: TextAlign.center,
                     overflow: TextOverflow.ellipsis,
@@ -445,7 +449,7 @@ class _AddMoreTile extends StatelessWidget {
             const SizedBox(height: 6),
             Flexible(
               child: Text(
-                AppStrings.moreTools,
+                context.l10n.workspaceMoreTools,
                 maxLines: 2,
                 textAlign: TextAlign.center,
                 overflow: TextOverflow.ellipsis,
@@ -472,6 +476,7 @@ class _OverviewRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     Widget cell(
       String label,
       int value,
@@ -531,7 +536,7 @@ class _OverviewRow extends StatelessWidget {
     return Row(
       children: <Widget>[
         cell(
-          'IT 资产',
+          l10n.workspaceAssets,
           overview.assetTotal,
           Icons.inventory_2_outlined,
           theme.colorScheme.primary,
@@ -539,7 +544,7 @@ class _OverviewRow extends StatelessWidget {
         ),
         const SizedBox(width: AppSpacing.sm),
         cell(
-          '30 天内到期',
+          l10n.workspaceExpiringSoon,
           overview.assetExpiringSoon,
           Icons.event_busy_outlined,
           Colors.orange,
@@ -547,7 +552,7 @@ class _OverviewRow extends StatelessWidget {
         ),
         const SizedBox(width: AppSpacing.sm),
         cell(
-          '已逾期',
+          l10n.workspaceOverdue,
           overview.overdue,
           Icons.warning_amber_rounded,
           theme.colorScheme.error,

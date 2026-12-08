@@ -1,5 +1,67 @@
 # 变更记录
 
+## [3.4.0] - 2026-12-08
+
+版本名称：应用标识调整及国际化（Application Identity and Internationalization）。
+不改数据库结构（schema 仍为 `7`），不改签名策略、通知渠道 ID 与备份格式版本。
+
+### 应用标识
+
+- Android `applicationId` / `namespace` 由 `com.example.zodiac` 改为
+  `io.github.zgx.toolbox`；Kotlin 源码迁移到
+  `android/app/src/main/kotlin/io/github/zgx/toolbox/`，`MainActivity` 包声明同步。
+- iOS `PRODUCT_BUNDLE_IDENTIFIER` 改为 `io.github.zgx.toolbox`，
+  测试 Target 改为 `io.github.zgx.toolbox.RunnerTests`。
+- Android 桌面名称改为 `@string/app_name`，新增 `values/strings.xml`（ToolBox）
+  与 `values-zh-rCN/strings.xml`（工具匣）；`AndroidManifest.xml` 不再硬编码中文。
+- iOS 新增 `en.lproj` / `zh-Hans.lproj` 的 `InfoPlist.strings`，
+  本地化桌面名称与相机/相册/Face ID 用途说明，并接入 `CFBundleLocalizations`。
+- 有意保留：Dart 包名 `zodiac`、数据库文件名 `zodiac_ops.db`、
+  安全存储键前缀、通知渠道 ID `ops_task_reminder`、
+  原生 MethodChannel `app.zodiac/system`、`app.zodiac/screen`（内部协议）。
+
+### 国际化
+
+- 新增 `l10n.yaml` 与 `lib/l10n/app_en.arb`（模板）/ `app_zh.arb`，
+  由 `flutter gen-l10n` 生成 `AppLocalizations`（输出到 `lib/l10n/generated/`）。
+- 新增 `core/localization/`：`AppLocalePreference`、`LocaleResolver`、
+  `AppL10n`（无 `BuildContext` 场景）、`context.l10n` 扩展。
+- 新增 `localePreferenceProvider`（`app.locale` 配置项，取值 `system`/`en`/`zh`），
+  设置页新增「语言」一项，切换后立即生效且无需重启。
+- `MaterialApp` 接入 `localizationsDelegates` / `supportedLocales` /
+  `localeListResolutionCallback` / `onGenerateTitle`；启动时在通知服务之前确定语言。
+- 已国际化的界面：应用框架与底部导航、待办首页、工作页与更多工具、
+  设置页、功能注册表（27 个工具 + 4 个分组）、19 个内置任务分类、
+  日期/时间/星期/相对时间、通用弹窗与空态/错误态。
+- 全部用户通过 ARB 资源解析；用户自定义分类、任务标题、文档与资产名称不翻译。
+- 未覆盖的深层页面（资产 OCR、MFA、AI 聊天、知识库编辑等）在
+  `docs/INTERNATIONALIZATION.md` 中明确列为后续工作，README 的「已知限制」同步说明。
+
+### 修复
+
+- **跨版本备份恢复失败**：`MfaBackupService` 与 `BusinessBackupService` 构造 AAD 时
+  使用当前 `AppConstants.appVersion`，升级后旧备份会被判定为「文件已损坏/被篡改」。
+  改为加密时用当前版本、解密时用**备份文件头记录的版本**。
+- **AI 结构化字段跟随语言变化**：`LocalTaskQueryService` 的 `date` / `start` / `end`
+  / `planned_at` 改为稳定格式（`yyyy-MM-dd` / ISO），避免 AI 回传后重新解析失败。
+- **日期键随语言变化**：`DateTimeUtils.dateKey()` 恢复为固定 `yyyy-MM-dd`，
+  保证分组折叠状态与去重逻辑与语言无关。
+
+### 文档
+
+- `README.md` 改为英文默认文档，新增 `README_CN.md`（简体中文），两者带互跳链接、
+  内容一致；补包名迁移说明、隐私说明、国际化说明与已知限制。
+- 新增 `docs/INTERNATIONALIZATION.md`、`docs/PACKAGE_MIGRATION.md`。
+- `AGENTS.md` 增加「国际化」章节（13 条约束）并更新版本与标识说明。
+
+### 测试
+
+- 新增 `test/locale_resolution_test.dart`（系统语言解析、偏好持久化）、
+  `test/l10n_resources_test.dart`（ARB Key 对齐、英文无中文、注册表与内置分类覆盖）、
+  `test/helpers/l10n_test_env.dart`（Widget 测试语言环境）。
+- Widget 测试统一注入 `AppLocalizations` 委托，语言默认固定为中文以保持既有断言。
+- 全量 `flutter test`：585 例通过。
+
 ## [3.3.3] - 2026-12-08
 
 版本名称：验证器解锁与后台锁定修复。不改数据库结构（schema 仍为 `7`），

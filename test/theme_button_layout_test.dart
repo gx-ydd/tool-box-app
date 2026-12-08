@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zodiac/app/theme/app_theme.dart';
+import 'helpers/l10n_test_env.dart';
 
 /// 主题里 `FilledButton` / `OutlinedButton` 的最小宽度是 `double.infinity`
 /// （为了让按钮在 `Column` 中占满整行）。`Row` 会给非 flex 子项无界的横向约束，
@@ -10,6 +11,9 @@ import 'package:zodiac/app/theme/app_theme.dart';
 /// `BoxConstraints forces an infinite width` 的运行时崩溃。
 void main() {
   Widget host(Widget child) => MaterialApp(
+    locale: chineseTestLocale,
+    localizationsDelegates: testLocalizationsDelegates,
+    supportedLocales: testSupportedLocales,
     theme: AppTheme.light(),
     home: Scaffold(body: child),
   );

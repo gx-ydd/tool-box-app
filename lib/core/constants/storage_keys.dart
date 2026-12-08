@@ -3,6 +3,12 @@ class StorageKeys {
   StorageKeys._();
 
   static const String themeMode = 'settings.theme_mode';
+
+  /// 应用语言偏好（V3.4.0）：`system` / `zh` / `en`。
+  ///
+  /// 只保存稳定标识，不保存显示名称，切换语言不会影响其它配置。
+  static const String appLocale = 'app.locale';
+
   static const String aiConfig = 'ai.config';
   static const String aiApiKey = 'ai.api_key';
   static const String aiPrivacyAccepted = 'ai.privacy_accepted';

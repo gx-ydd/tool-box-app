@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../../app/theme/app_theme.dart';
-import '../../../../core/constants/app_strings.dart';
+import '../../../../core/localization/l10n_context.dart';
+import '../../../../l10n/generated/app_localizations.dart';
 import '../../../../core/utils/date_time_utils.dart';
 import '../../data/models/task_category.dart';
 import '../../data/models/task_instance.dart';
@@ -50,6 +51,7 @@ class TaskCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final theme = Theme.of(context);
     final statusColors = TaskStatusColors.of(context);
     final overdue = instance.isOverdue();
@@ -59,47 +61,41 @@ class TaskCard extends StatelessWidget {
 
     final menuItems = <PopupMenuEntry<String>>[
       if (onTap != null)
-        const PopupMenuItem<String>(
-          value: 'detail',
-          child: Text(AppStrings.detail),
-        ),
+        PopupMenuItem<String>(value: 'detail', child: Text(l10n.commonDetail)),
       if (onComplete != null && instance.isOpen)
-        const PopupMenuItem<String>(value: 'complete', child: Text('标记完成')),
+        PopupMenuItem<String>(
+          value: 'complete',
+          child: Text(l10n.taskMarkComplete),
+        ),
       if (onCompleteAndGenerate != null && instance.isOpen)
-        const PopupMenuItem<String>(
+        PopupMenuItem<String>(
           value: 'completeAndGenerate',
-          child: Text('完成并生成下次待办'),
+          child: Text(l10n.taskCompleteAndGenerate),
         ),
       if (onSnooze != null && instance.isOpen)
-        const PopupMenuItem<String>(
-          value: 'snooze',
-          child: Text(AppStrings.snoozeTitle),
-        ),
+        PopupMenuItem<String>(value: 'snooze', child: Text(l10n.snoozeTitle)),
       if (onGenerateNext != null)
-        const PopupMenuItem<String>(
+        PopupMenuItem<String>(
           value: 'generateNext',
-          child: Text('生成下次待办'),
+          child: Text(l10n.taskGenerateNext),
         ),
       if (onEdit != null)
-        const PopupMenuItem<String>(
-          value: 'edit',
-          child: Text(AppStrings.edit),
-        ),
+        PopupMenuItem<String>(value: 'edit', child: Text(l10n.commonEdit)),
       if (onCancel != null && instance.isOpen)
-        const PopupMenuItem<String>(
+        PopupMenuItem<String>(
           value: 'cancel',
-          child: Text(AppStrings.cancelTask),
+          child: Text(l10n.taskCancelThis),
         ),
       if (onStopRepeat != null)
-        const PopupMenuItem<String>(
+        PopupMenuItem<String>(
           value: 'stopRepeat',
-          child: Text(AppStrings.stopRepeat),
+          child: Text(l10n.taskStopRepeat),
         ),
       if (onDelete != null)
         PopupMenuItem<String>(
           value: 'delete',
           child: Text(
-            AppStrings.delete,
+            l10n.commonDelete,
             style: TextStyle(color: theme.colorScheme.error),
           ),
         ),
@@ -205,7 +201,10 @@ class TaskCard extends StatelessWidget {
                         const SizedBox(width: 4),
                         Text(
                           showDate
-                              ? instance.reminderLabel
+                              ? DateTimeUtils.formatDateTime(
+                                  instance.reminderAt,
+                                  l10n: l10n,
+                                )
                               : DateTimeUtils.formatTime(instance.reminderAt),
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
@@ -215,8 +214,10 @@ class TaskCard extends StatelessWidget {
                         Flexible(
                           child: Text(
                             instance.isOpen
-                                ? _relativeLabel(instance, overdue)
-                                : _closedLabel(instance),
+                                ? DateTimeUtils.relativeLabel(
+                                    instance.reminderAt,
+                                  )
+                                : _closedLabel(l10n, instance),
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: accent,
@@ -237,7 +238,12 @@ class TaskCard extends StatelessWidget {
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            '到期 ${DateTimeUtils.formatDate(instance.expiresAt!)}',
+                            l10n.taskExpiresAt(
+                              DateTimeUtils.formatDate(
+                                instance.expiresAt!,
+                                l10n: l10n,
+                              ),
+                            ),
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
@@ -252,7 +258,7 @@ class TaskCard extends StatelessWidget {
                 children: <Widget>[
                   if (showQuickActions && instance.isOpen) ...<Widget>[
                     IconButton(
-                      tooltip: AppStrings.done,
+                      tooltip: l10n.commonDone,
                       visualDensity: VisualDensity.compact,
                       onPressed: onComplete,
                       icon: Icon(
@@ -261,7 +267,7 @@ class TaskCard extends StatelessWidget {
                       ),
                     ),
                     IconButton(
-                      tooltip: AppStrings.snoozeTitle,
+                      tooltip: l10n.snoozeTitle,
                       visualDensity: VisualDensity.compact,
                       onPressed: onSnooze,
                       icon: Icon(
@@ -270,7 +276,7 @@ class TaskCard extends StatelessWidget {
                       ),
                     ),
                   ],
-                  if (menuItems.isNotEmpty) _buildMenu(menuItems),
+                  if (menuItems.isNotEmpty) _buildMenu(context, menuItems),
                 ],
               ),
             ],
@@ -280,9 +286,9 @@ class TaskCard extends StatelessWidget {
     );
   }
 
-  Widget _buildMenu(List<PopupMenuEntry<String>> items) {
+  Widget _buildMenu(BuildContext context, List<PopupMenuEntry<String>> items) {
     return PopupMenuButton<String>(
-      tooltip: AppStrings.more,
+      tooltip: context.l10n.commonMore,
       onSelected: _handleMenuAction,
       itemBuilder: (_) => items,
     );
@@ -320,33 +326,14 @@ class TaskCard extends StatelessWidget {
     }
   }
 
-  String _relativeLabel(TaskInstance instance, bool overdue) {
-    if (overdue) {
-      return '逾期 ${_durationText(instance.reminderAt)}';
-    }
-    return '${_durationText(instance.reminderAt)}后';
-  }
-
-  String _closedLabel(TaskInstance instance) {
+  /// 已完成 / 已取消任务的补充说明。
+  String _closedLabel(AppLocalizations l10n, TaskInstance instance) {
     final completedAt = instance.completedAt;
     if (instance.status == TaskStatus.completed && completedAt != null) {
-      return '完成于 ${_shortDate(completedAt)}';
+      return l10n.taskCompletedAt(
+        DateTimeUtils.formatShortDateTime(completedAt, l10n: l10n),
+      );
     }
     return '';
-  }
-
-  String _durationText(DateTime target) {
-    final diff = target.difference(DateTime.now()).abs();
-    if (diff.inMinutes < 1) return '不到 1 分钟';
-    if (diff.inHours < 1) return '${diff.inMinutes} 分钟';
-    if (diff.inDays < 1) return '${diff.inHours} 小时';
-    return '${diff.inDays} 天';
-  }
-
-  String _shortDate(DateTime value) {
-    final local = value.toLocal();
-    return '${local.month}月${local.day}日 '
-        '${local.hour.toString().padLeft(2, '0')}:'
-        '${local.minute.toString().padLeft(2, '0')}';
   }
 }

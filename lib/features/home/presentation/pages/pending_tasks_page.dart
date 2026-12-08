@@ -5,7 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../app/providers/app_providers.dart';
 import '../../../../app/router/route_path.dart';
 import '../../../../app/theme/app_theme.dart';
-import '../../../../core/constants/app_strings.dart';
+import '../../../../core/localization/l10n_context.dart';
 import '../../../../core/services/notification_service.dart';
 import '../../../../core/utils/date_time_utils.dart';
 import '../../../../core/widgets/app_dialogs.dart';
@@ -52,6 +52,7 @@ class _PendingTasksPageState extends ConsumerState<PendingTasksPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final state = ref.watch(pendingTasksProvider);
     final categories =
         ref.watch(taskCategoriesProvider).value ?? const <TaskCategory>[];
@@ -64,10 +65,10 @@ class _PendingTasksPageState extends ConsumerState<PendingTasksPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(AppStrings.pendingTitle),
+        title: Text(l10n.pendingTasksTitle),
         actions: <Widget>[
           IconButton(
-            tooltip: '刷新',
+            tooltip: l10n.commonRefresh,
             onPressed: refreshing
                 ? null
                 : () => notifier.refresh(silent: true, syncReminders: true),
@@ -80,12 +81,12 @@ class _PendingTasksPageState extends ConsumerState<PendingTasksPage> {
                 : const Icon(Icons.refresh_rounded),
           ),
           IconButton(
-            tooltip: AppStrings.assetsTitle,
+            tooltip: l10n.assetListTitle,
             onPressed: () => context.push(RoutePath.assets),
             icon: const Icon(Icons.inventory_2_outlined),
           ),
           PopupMenuButton<String>(
-            tooltip: AppStrings.more,
+            tooltip: l10n.commonMore,
             icon: const Icon(Icons.more_vert_rounded),
             onSelected: (value) async {
               final route = switch (value) {
@@ -96,43 +97,43 @@ class _PendingTasksPageState extends ConsumerState<PendingTasksPage> {
               };
               await context.push(route);
             },
-            itemBuilder: (context) => const <PopupMenuEntry<String>>[
+            itemBuilder: (context) => <PopupMenuEntry<String>>[
               PopupMenuItem<String>(
                 value: 'all',
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.list_alt_rounded),
-                  title: Text(AppStrings.allTasksTitle),
+                  leading: const Icon(Icons.list_alt_rounded),
+                  title: Text(l10n.featureAllTasksName),
                 ),
               ),
               PopupMenuItem<String>(
                 value: 'calendar',
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.calendar_month_outlined),
-                  title: Text('任务日历'),
+                  leading: const Icon(Icons.calendar_month_outlined),
+                  title: Text(l10n.featureCalendarName),
                 ),
               ),
               PopupMenuItem<String>(
                 value: 'categories',
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.category_outlined),
-                  title: Text('任务分类'),
+                  leading: const Icon(Icons.category_outlined),
+                  title: Text(l10n.settingsTaskCategories),
                 ),
               ),
               PopupMenuItem<String>(
                 value: 'backup',
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.backup_outlined),
-                  title: Text('数据备份与恢复'),
+                  leading: const Icon(Icons.backup_outlined),
+                  title: Text(l10n.settingsDataBackup),
                 ),
               ),
             ],
           ),
           IconButton(
-            tooltip: AppStrings.settings,
+            tooltip: l10n.settingsTitle,
             onPressed: () => context.push(RoutePath.settings),
             icon: const Icon(Icons.settings_outlined),
           ),
@@ -142,7 +143,7 @@ class _PendingTasksPageState extends ConsumerState<PendingTasksPage> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => context.push(RoutePath.taskNew),
         icon: const Icon(Icons.add_rounded),
-        label: const Text(AppStrings.addTask),
+        label: Text(l10n.taskAddTask),
       ),
       body: RefreshIndicator(
         onRefresh: () => notifier.refresh(silent: true, syncReminders: true),
@@ -160,9 +161,9 @@ class _PendingTasksPageState extends ConsumerState<PendingTasksPage> {
     if (state.isLoading && state.groups.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        children: const <Widget>[
-          SizedBox(height: 160),
-          LoadingView(message: '正在加载任务…'),
+        children: <Widget>[
+          const SizedBox(height: 160),
+          LoadingView(message: context.l10n.pendingLoading),
         ],
       );
     }
@@ -189,10 +190,10 @@ class _PendingTasksPageState extends ConsumerState<PendingTasksPage> {
         onCollapseAll: () => _expandAll(state.groups, false),
       ),
       if (state.groups.isEmpty)
-        const EmptyState(
+        EmptyState(
           icon: Icons.task_alt_rounded,
-          title: AppStrings.pendingEmptyTitle,
-          message: AppStrings.pendingEmptyMessage,
+          title: context.l10n.pendingEmptyTitle,
+          message: context.l10n.pendingEmptyMessage,
         )
       else
         for (final group in state.groups) ...<Object>[
@@ -288,7 +289,10 @@ class _PendingListFooter extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.lg),
       child: Center(
-        child: TextButton(onPressed: onLoadMore, child: const Text('加载更多')),
+        child: TextButton(
+          onPressed: onLoadMore,
+          child: Text(context.l10n.commonLoadMore),
+        ),
       ),
     );
   }
@@ -302,6 +306,7 @@ class _TodayHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = TaskStatusColors.of(context);
     final now = DateTime.now();
@@ -310,7 +315,8 @@ class _TodayHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Text(
-          '${DateTimeUtils.formatDate(now)}  ${DateTimeUtils.weekdayLabel(now.weekday)}',
+          '${DateTimeUtils.formatDate(now, l10n: l10n)}  '
+          '${DateTimeUtils.weekdayLabel(now.weekday, l10n: l10n)}',
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),
@@ -326,7 +332,7 @@ class _TodayHeader extends StatelessWidget {
               children: <Widget>[
                 Expanded(
                   child: _StatItem(
-                    label: AppStrings.todayPending,
+                    label: l10n.taskTodayPending,
                     value: stats.pendingToday,
                     color: colors.pending,
                   ),
@@ -334,7 +340,7 @@ class _TodayHeader extends StatelessWidget {
                 _divider(theme),
                 Expanded(
                   child: _StatItem(
-                    label: AppStrings.overdue,
+                    label: l10n.taskOverdue,
                     value: stats.overdue,
                     color: colors.overdue,
                   ),
@@ -342,7 +348,7 @@ class _TodayHeader extends StatelessWidget {
                 _divider(theme),
                 Expanded(
                   child: _StatItem(
-                    label: '全部待处理',
+                    label: l10n.taskAllOpen,
                     value: stats.totalOpen,
                     color: colors.completed,
                   ),
@@ -411,22 +417,23 @@ class _SectionHeaderRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.only(top: AppSpacing.sm, bottom: AppSpacing.sm),
       child: Row(
         children: <Widget>[
-          Text('任务日程', style: theme.textTheme.titleSmall),
+          Text(l10n.taskSchedule, style: theme.textTheme.titleSmall),
           const Spacer(),
           TextButton(
             onPressed: onExpandAll,
             style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-            child: const Text('全部展开'),
+            child: Text(l10n.commonExpandAll),
           ),
           TextButton(
             onPressed: onCollapseAll,
             style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-            child: const Text('全部折叠'),
+            child: Text(l10n.commonCollapseAll),
           ),
         ],
       ),
@@ -474,7 +481,7 @@ class _DateGroupHeader extends StatelessWidget {
             const SizedBox(width: 2),
             Flexible(
               child: Text(
-                group.title,
+                group.title(context.l10n),
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelLarge?.copyWith(
                   color: accent,
@@ -482,7 +489,7 @@ class _DateGroupHeader extends StatelessWidget {
                 ),
               ),
             ),
-            if (group.relativeLabel != null) ...<Widget>[
+            if (group.relativeLabel(context.l10n) != null) ...<Widget>[
               const SizedBox(width: 6),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -491,7 +498,7 @@ class _DateGroupHeader extends StatelessWidget {
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                  group.relativeLabel!,
+                  group.relativeLabel(context.l10n)!,
                   style: theme.textTheme.labelSmall?.copyWith(color: accent),
                 ),
               ),
@@ -499,7 +506,7 @@ class _DateGroupHeader extends StatelessWidget {
             if (group.overdueCount > 0) ...<Widget>[
               const SizedBox(width: 6),
               Text(
-                '逾期 ${group.overdueCount}',
+                context.l10n.taskOverdueCount(group.overdueCount),
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: colors.overdue,
                 ),
@@ -507,7 +514,7 @@ class _DateGroupHeader extends StatelessWidget {
             ],
             const Spacer(),
             Text(
-              '${group.totalCount} 项任务',
+              context.l10n.taskItemCount(group.totalCount),
               style: theme.textTheme.labelSmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -563,9 +570,10 @@ class _NotificationBanner extends ConsumerWidget {
             child: Text(
               needsPermission
                   ? (value.exactAlarmAllowed
-                        ? AppStrings.notificationDenied
-                        : '${AppStrings.notificationDenied}，${AppStrings.exactAlarmDenied}')
-                  : AppStrings.exactAlarmDenied,
+                        ? context.l10n.notificationDenied
+                        : '${context.l10n.notificationDenied}, '
+                              '${context.l10n.settingsExactAlarmDenied}')
+                  : context.l10n.settingsExactAlarmDenied,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onErrorContainer,
               ),
@@ -581,7 +589,7 @@ class _NotificationBanner extends ConsumerWidget {
                   if (context.mounted) {
                     showAppSnack(
                       context,
-                      AppStrings.notificationDenied,
+                      context.l10n.notificationDenied,
                       isError: true,
                     );
                   }
@@ -599,12 +607,14 @@ class _NotificationBanner extends ConsumerWidget {
               }
             },
             child: Text(
-              needsPermission ? AppStrings.notificationDeniedAction : '去开启精确',
+              needsPermission
+                  ? context.l10n.notificationDeniedAction
+                  : context.l10n.notificationExactAction,
             ),
           ),
           TextButton(
             onPressed: () => context.push(RoutePath.notificationHealth),
-            child: const Text('检查'),
+            child: Text(context.l10n.commonCheck),
           ),
         ],
       ),

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/theme/app_theme.dart';
-import '../constants/app_strings.dart';
+import '../localization/l10n_context.dart';
 
 /// 通用加载状态。
 class LoadingView extends StatelessWidget {
@@ -113,16 +113,19 @@ class ErrorState extends StatelessWidget {
     super.key,
     required this.message,
     this.onRetry,
-    this.retryLabel = AppStrings.retry,
+    this.retryLabel,
   });
 
   final String message;
   final VoidCallback? onRetry;
-  final String retryLabel;
+
+  /// 自定义重试按钮文案；为空时使用当前语言的「重试」。
+  final String? retryLabel;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.xl),
@@ -145,7 +148,7 @@ class ErrorState extends StatelessWidget {
               OutlinedButton.icon(
                 onPressed: onRetry,
                 icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: Text(retryLabel),
+                label: Text(retryLabel ?? l10n.commonRetry),
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(140, 44),
                 ),

@@ -11,7 +11,9 @@
 
 ## 2. 当前版本
 
-- 应用版本：`3.3.3`（`AppConstants.appVersion`，名称「验证器解锁与后台锁定修复」）
+- 应用版本：`3.4.0`（`AppConstants.appVersion`，名称「应用标识调整及国际化」）
+- 应用标识：Android `applicationId` / `namespace` 与 iOS Bundle ID 均为
+  `io.github.zgx.toolbox`（V3.4.0 起长期使用，见 `docs/PACKAGE_MIGRATION.md`）
 - 数据库 schema：`7`（`AppConstants.databaseVersion`）
 - 两者独立管理：改代码不等于改 schema，改 schema 必须走迁移流程。
 
@@ -170,6 +172,8 @@ flutter build apk --release --split-per-abi
 - `git reset --hard` / `git clean -fd` / 强制推送 / 删除他人分支。
 - 未经授权提交或推送（本项目默认不自动 commit）。
 - 删除或重建用户数据库、清空历史数据、修改包名/Bundle ID/签名/渠道 ID。
+  （V3.4.0 的包名调整是用户明确授权的一次性变更，已完成；
+  此后 `io.github.zgx.toolbox` 与签名、渠道 ID 一同视为不可随意改动。）
 - 关闭 lint 规则、注释掉测试、用假数据替代真实实现。
 - 声称执行了未执行的命令或测试。
 
@@ -197,6 +201,34 @@ flutter build apk --release --split-per-abi
 
 禁止：不搜索就新建公共 Service；凭函数名猜实现；
 不读实际表结构就写迁移；用 TODO 或空方法占位。
+
+## 20. 国际化（V3.4.0）
+
+1. 新增用户可见文案必须加到 `lib/l10n/app_en.arb` 与 `lib/l10n/app_zh.arb`，
+   两份 Key 必须一致；Widget 用 `context.l10n.xxx`，服务层用 `AppL10n.strings.xxx`。
+2. **禁止**在 Widget / 服务中硬编码中英文界面文字（技术标识、SQL、JSON 字段、
+   命令示例、用户原始数据除外）。
+3. **禁止**手工修改 `lib/l10n/generated/*`：改 ARB 后执行 `flutter gen-l10n`。
+4. 带参数的文案必须用 ICU 占位符，并在英文 ARB 声明 `@key.placeholders`；
+   不要用字符串拼接。
+5. 新增工具必须在 `FeatureRegistry` 登记稳定 `moduleId`，
+   并在 `feature_localization.dart` 补名称/描述本地化，缺一个测试就会失败。
+6. 新增内置分类必须同时更新 `BuiltinCategories`、`TaskCategoryLocalization.seedNames`
+   与 ARB；分类名只按稳定 ID 映射，**禁止**批量 UPDATE 数据库分类名称。
+7. **禁止**把翻译文本当作业务标识：数据库枚举、AI Tool 名称、JSON 字段保持稳定英文。
+8. **禁止**自动翻译用户内容（任务标题、自定义分类、文档、标签、资产名），
+   也不得因语言切换改写历史快照。
+9. **禁止**为界面国际化引入远程翻译 API 或新增状态管理库；
+   应用内语言资源必须完整内置、支持离线切换。
+10. 修改 `README.md` 必须同步 `README_CN.md`（版本号、包名、功能、安装方式、
+    隐私说明、许可证、已知限制一致），反之亦然。
+11. 语言相关改动后必须执行：`flutter gen-l10n` → `dart format .` →
+    `flutter analyze` → `flutter test`，并跑 `test/l10n_resources_test.dart`
+    与 `test/locale_resolution_test.dart`。
+12. 语言解析只允许走 `LocaleResolver`，不要用 `locale == Locale('xx','YY')` 比较；
+    不支持的语言回退英文，`zh_TW` 回退简体中文。
+13. 时间/日期显示用 `DateTimeUtils`；`dateKey()` 与 `formatIsoLocal()` 是**技术格式**，
+    不得改成随语言变化的格式。
 
 <!-- aoci:begin -->
 ## AOCI 仓库认知

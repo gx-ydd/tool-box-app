@@ -1,0 +1,7 @@
+/* 英文（默认）应用显示名称与权限用途说明。 */
+"CFBundleDisplayName" = "ToolBox";
+"CFBundleName" = "ToolBox";
+"NSCameraUsageDescription" = "Used to photograph server and certificate details for on-device OCR.";
+"NSPhotoLibraryUsageDescription" = "Used to pick console screenshots for on-device OCR.";
+"NSPhotoLibraryAddUsageDescription" = "Used to save cropped asset screenshots.";
+"NSFaceIDUsageDescription" = "Used to unlock the authenticator and generate codes. Biometrics stay on this device.";

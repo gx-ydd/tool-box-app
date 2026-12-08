@@ -5,6 +5,7 @@ import 'package:zodiac/features/tasks/data/models/repeat_type.dart';
 import 'package:zodiac/features/tasks/data/models/task_instance.dart';
 import 'package:zodiac/features/tasks/presentation/widgets/task_card.dart';
 import 'package:zodiac/features/tasks/presentation/widgets/task_status_chip.dart';
+import 'helpers/l10n_test_env.dart';
 
 TaskInstance buildInstance({
   TaskStatus status = TaskStatus.pending,
@@ -29,6 +30,9 @@ TaskInstance buildInstance({
 
 Widget wrap(Widget child) {
   return MaterialApp(
+    locale: chineseTestLocale,
+    localizationsDelegates: testLocalizationsDelegates,
+    supportedLocales: testSupportedLocales,
     theme: AppTheme.light(),
     home: Scaffold(body: Center(child: child)),
   );

@@ -1,7 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zodiac/core/utils/date_time_utils.dart';
+import 'package:flutter/widgets.dart';
+import 'package:zodiac/core/localization/app_l10n.dart';
 
 void main() {
+  // 断言针对中文文案：显式固定生效语言（默认回退英文）。
+  setUp(() => AppL10n.debugLocale = const Locale('zh'));
   group('DateTimeUtils.daysInMonth', () {
     test('平年二月为 28 天', () {
       expect(DateTimeUtils.daysInMonth(2023, 2), 28);

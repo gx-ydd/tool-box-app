@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/localization/l10n_context.dart';
 import '../../features/ai_assistant/presentation/providers/ai_panel_provider.dart';
 import '../providers/app_providers.dart';
 import '../router/app_tab.dart';
@@ -65,6 +66,7 @@ class _MainShellPageState extends ConsumerState<MainShellPage>
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final panelOpen = ref.watch(aiPanelOpenProvider);
     return PopScope(
       // 面板展开时返回键只关闭面板。
@@ -95,8 +97,8 @@ class _MainShellPageState extends ConsumerState<MainShellPage>
               NavigationDestination(
                 icon: Icon(_iconOf(tab, selected: false)),
                 selectedIcon: Icon(_iconOf(tab, selected: true)),
-                label: tab.label,
-                tooltip: tab.label,
+                label: tab.labelOf(l10n),
+                tooltip: tab.labelOf(l10n),
               ),
           ],
         ),

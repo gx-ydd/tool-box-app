@@ -5,7 +5,9 @@ plugins {
 }
 
 android {
-    namespace = "com.example.zodiac"
+    // 正式应用标识（V3.4.0）。与历史包名不兼容：新包名是另一个应用，
+    // 旧版本数据需通过应用内加密备份迁移（见 docs/PACKAGE_MIGRATION.md）。
+    namespace = "io.github.zgx.toolbox"
     // flutter_local_notifications 23 要求 compileSdk 37。
     compileSdk = 37
     ndkVersion = flutter.ndkVersion
@@ -18,8 +20,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.zodiac"
+        applicationId = "io.github.zgx.toolbox"
         // flutter_local_notifications 23 要求 minSdk >= 24。
         minSdk = 24
         targetSdk = flutter.targetSdkVersion

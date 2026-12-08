@@ -1,370 +1,360 @@
-# 工具匣（ToolBox）
+English | [简体中文](README_CN.md)
 
-> 工作有序，生活有方。
+# ToolBox
 
-工具匣是一款**本地优先**的个人智能工具集合，集待办管理、知识库、IT 资产、安全验证、
-开发运维及实用工具于一体。任务、执行记录、聊天记录、资产与知识文档全部保存在本机 SQLite，
-除 AI 对话外所有功能均可离线使用；不需要注册登录，不依赖自有后端。
+> Order in work, method in life.
 
-英文名称：ToolBox　应用包名：`com.example.zodiac`（品牌改名不改变包名与签名）。
+ToolBox is a **local-first** personal productivity and utility app built with Flutter.
+It combines task management, a knowledge base, IT asset tracking, security tools and a
+developer/network toolbox in a single offline-capable application. Tasks, execution
+records, chat history, assets and knowledge documents are stored in a local SQLite
+database on the device. No account, no sign-up, no first-party backend.
 
-## 版本概览
+- **Version:** `3.4.0` — Application identity and internationalization
+- **Application ID / Bundle ID:** `io.github.zgx.toolbox`
+- **Dart package name:** `zodiac` (kept for source compatibility, see
+  [Package migration](#package-migration))
 
-- **V3.3.3（当前）**：修复进入验证器时「指纹验证完成却提示已进入后台、验证器已锁定」
-  ——系统生物识别弹窗会让宿主窗口短暂失焦（Flutter 报 `inactive`），
-  生命周期锁定改为 `lockForBackground()`，验证进行中不再作废成功结果。
-- **V3.3.2**：架构重构与代码质量优化。不新增业务功能、不改数据库结构：
-  Provider 按模块拆分（775 行 → 10 个文件 + 聚合导出）、`TaskService` 与
-  `AiOperationExecutor` 按职责拆分、工具箱 15 个工具独立成目录、
-  `app_database`（694 → 94 行）与备份服务拆分；新增架构守卫测试与
-  `AGENTS.md` + `docs/` 模块索引。详见 [CHANGELOG.md](CHANGELOG.md) 与
-  [audit_v3.3.2/00_REFACTOR_SUMMARY.md](audit_v3.3.2/00_REFACTOR_SUMMARY.md)。
-- **V3.3.1**：数据安全与核心缺陷修复（降级保护、AI 出站过滤、MFA 锁定、
-  备份一致性），并完成应用体积与存储空间优化（ARM64 APK 41.81 MiB）。详见
-  [V3.3.1_FIX_REPORT.md](V3.3.1_FIX_REPORT.md)、
-  [APP_SIZE_OPTIMIZATION_REPORT.md](APP_SIZE_OPTIMIZATION_REPORT.md)。
-- **V3.3.0**：品牌由「运维任务」升级为「工具匣」，底部导航调整为
-  **待办 / 工作 / 知识库**并默认进入待办；工作页只展示用户添加的「我的工具」，
-  全部工具收敛到「更多工具」；知识库首页只展示「常用分类」，全部类目收敛到「更多分类」，
-  新增分类详情页与草稿列表；修复页面布局溢出、异常原文外泄等问题。详见
-  [V3.3.0_OPTIMIZATION_REPORT.md](V3.3.0_OPTIMIZATION_REPORT.md)。
-- **V3.2.0**：运维工作台、安全工具箱及知识库（MFA、知识库、工具箱、SSL、备份、AI 悬浮）。
-- **V3.1.x**：提醒可靠性专项（通知六态、对账修复、提醒健康检查）。
-- **V3.0**：IT 资产 + 本地 OCR 智能录入。
+## Table of contents
 
-历史版本详情见 [CHANGELOG.md](CHANGELOG.md)。
+1. [Features](#features)
+2. [Supported platforms](#supported-platforms)
+3. [Architecture](#architecture)
+4. [Technology stack](#technology-stack)
+5. [Project structure](#project-structure)
+6. [Getting started](#getting-started)
+7. [Android build](#android-build)
+8. [iOS build](#ios-build)
+9. [AI service configuration](#ai-service-configuration)
+10. [Privacy and security](#privacy-and-security)
+11. [Internationalization](#internationalization)
+12. [Package migration](#package-migration)
+13. [Known limitations](#known-limitations)
+14. [Development conventions](#development-conventions)
+15. [Contributing](#contributing)
+16. [License](#license)
 
----
+## Features
 
-## 1. 功能清单（V3.3.0 实际完成）
+### Tasks and reminders
 
-### 导航、工作页与常用入口（V3.3.0）
+- Create, edit and delete tasks with title, description, category, reminder time and
+  repeat rule (none / weekly / monthly).
+- 19 built-in operations categories (SSL certificate renewal, server / domain / cloud
+  resource / software license renewal, server and database inspection, backup
+  verification, restore drill, patching, vulnerability scan, permission audit,
+  credential rotation, log and disk cleanup, network inspection, application health
+  check, capacity review, disaster recovery drill, other). Each category carries an
+  icon, a color and a default reminder policy.
+- Pending tasks are grouped by natural day with collapsible groups plus
+  "expand all / collapse all".
+- Snooze options (10 minutes, 1 hour, 1 week, 1 month, 3 months) and system local
+  notifications with in-notification actions.
+- "Create next task" and "Complete and create next task" for recurring ad-hoc work.
+- An all-tasks page with search, category / status / date-range / repeat filters and
+  pagination.
 
-- 底部固定三个 Tab，顺序为 **待办 / 工作 / 知识库**，默认启动进入待办；
-  Tab 使用稳定 ID（`AppTabId`），不再硬编码数字下标，切换时保留滚动位置与筛选状态。
-- **工作页**只展示用户主动添加的「我的工具」（默认每行 4 个，按屏宽自适应），
-  末位固定为「更多工具」入口；长按进入编辑模式可拖动排序、移除入口、恢复默认布局。
-  首次启动写入一次默认入口（IT 资产、全部任务、智能识图、虚拟 MFA、SSL 证书检测、
-  提醒健康检查），用户清空后不会被再次写入。
-- **更多工具**页按「运维管理 / 安全工具 / 网络工具 / 开发工具」分组展示全部工具，
-  支持搜索、查看已添加状态、添加/移除，点击工具主体可直接使用。
-- **知识库首页**只展示用户添加的「常用分类」（含父级路径与文档数量），
-  全部类目通过「更多分类」浏览；新增分类详情页（直接子分类 + 当前分类文档）
-  与草稿列表；最近编辑固定 5 篇并提供查看全部。
-- 概览（IT 资产、30 天内到期、逾期任务）保持紧凑，且可通过显示偏好关闭。
+### IT assets
 
-### 虚拟 MFA 与安全工具（V3.2.0 新增）
+- Asset inventory with expiry tracking and renewal reminders.
+- On-device OCR for console screenshots (ML Kit text recognition, Chinese model).
+- Optional AI-assisted structuring of the recognized text. The image itself never
+  leaves the device.
 
-- 标准 TOTP 验证器：扫码/相册/URI/手动录入，分类、收藏、排序、共享倒计时；
-- 密钥只存平台安全存储，进入需本机身份验证，后台/空闲自动锁定，支持独立加密备份；
-- 密码生成、哈希计算、二维码生成与本机识别（识别到 otpauth 会引导至验证器）。
+### Knowledge base
 
-### 运维知识库（V3.2.0 新增）
+- Hierarchical categories (up to 5 levels), Markdown documents, tags and favorites.
+- Document version history, drafts and attachments.
+- Full-text search; AI access to a document is opt-in per document.
 
-- 多级分类（最多 5 级）、8 种文档类型、Markdown 编辑与预览、代码块复制；
-- 标签、收藏、置顶、最近阅读/编辑、历史版本与恢复、自动保存草稿、附件；
-- 关联 IT 资产与运维任务（执行记录单独关联），中英文全文检索；
-- AI 可检索**用户明确授权**的文档，写入需确认。
+### Security tools
 
-### SSL 与网络工具（V3.2.0 新增）
+- TOTP authenticator (MFA) with QR import, categories, shared countdown, unlocking via
+  device biometrics, automatic lock on background/idle and a separate encrypted backup.
+- Password generator, hash calculator (MD5 / SHA1 / SHA256 / SHA512) and QR tools.
 
-- SSL 证书检测：支持 SNI、自签名/过期/域名不匹配场景，展示 SAN、指纹、到期与剩余天数，
-  分别展示「时间状态 / 域名匹配 / 信任链」，可创建/更新证书资产并生成更换待办；
-- DNS 查询（A/AAAA/CNAME/MX/TXT/NS，显示实际服务端与耗时）、TCP 连通性、
-  HTTP 状态检测（响应头脱敏）、IPv4 子网计算（含 /31、/32）。
+### Developer and network tools
 
+- JSON formatter, Base64 codec, URL codec, UUID generator, timestamp converter,
+  Cron parser, JWT decoder and regex tester.
+- DNS lookup, SSL/TLS certificate check, HTTP status check, TCP port check and IPv4
+  subnet calculator.
 
+### AI assistant
 
-### 提醒可靠性（V3.1 新增）
+- Works with any OpenAI-compatible Chat Completions endpoint (configurable base URL,
+  API key, model, temperature, max tokens, streaming).
+- Read-only tools for local task queries.
+- Write operations go through a `prepare_*` plan: the model proposes a structured
+  change, the user confirms it in a native confirmation card, and only then is the
+  database written. Plans expire after 30 minutes and are rejected if the target record
+  changed in the meantime.
 
-- 通知状态落库为六态：`pending / scheduled / deferred / failed / cancelled / expired`，并记录注册时对应的提醒时间、失败原因、重试次数与最近检查时间。
-- 新增 `NotificationReconcileService`：启动、回前台、任务变更（去抖 2 秒）与手动刷新时，
-  对比「SQLite 期望的通知」与「系统真实待调度通知」，自动补注册、清理残留、纠正时间漂移、标记逾期。
-- 精确闹钟不可用时降级为非精确，状态记为 `deferred`，首页横幅与健康页提示"可能延后"，不静默失败。
-- 滚动窗口提升到最近 60 条（iOS 上限 64，预留 4 条），超出部分保留 `pending`，回前台递补。
-- 逾期任务不再补弹历史提醒，改为标记 `expired` 并最多发送一条汇总通知。
-- 新增「提醒健康检查」页：权限、精确闹钟、电池优化、后台限制（无法检测显示未知）、时区、
-  待提醒/已注册/等待/降级/失败数量、最近同步与下一次提醒，并支持申请权限、打开设置、发送测试通知、立即修复、查看异常记录。
-- 通知按钮连点 1.5 秒内只处理一次；完成/延迟仍由业务层保证幂等。
+### App-wide
 
-### IT 资产与本地 OCR（V3 新增）
+- Light / dark / system theme, Material 3 design with color + icon + text status cues.
+- Languages: English and Simplified Chinese, following the system language by default.
+- Global data-change notification so every list refreshes from SQLite after any write.
 
-- 「IT 资产」页：按类型筛选、关键词搜索、下拉刷新；卡片展示类型、厂商/实例、IP 与到期倒计时（已过期红、30 天内橙）。
-- 智能资产录入：拍照或相册选图 → 裁剪 → **本机 ML Kit 中文识别**（离线，不上传图片）→ 预览原文并可删除敏感内容 → 用户确认后才调用 AI 结构化。
-- OCR 文本按坐标还原为视觉行（`[ROW_n]`），连同行内文字块坐标一起提供给 AI，降低表格字段错位概率。
-- AI 解析复用现有 OpenAI 兼容配置；输出经本地结构校验与**原文证据核对**（实例 ID / IP / 到期时间对不上即标记待复核）。
-- 预览页逐条勾选、编辑、移除，支持批量导入；导入结果区分新增 / 更新 / 无变化 / 跳过疑似重复 / 信息不完整。
-- 去重只依据「厂商 + 账号 + 地域 + 实例 ID」，仅名称或 IP 相同只提示重复，不自动合并。
-- 资产详情可编辑信息、归档，并按「真实到期时间 − 提前天数」生成单次续费提醒任务（无到期时间不生成、已有未完成提醒不重复创建）。
-- 识别批次留痕（来源、文字块数、行数、资产数、导入数），不保存原始图片与完整 OCR 原文。
+## Supported platforms
 
-### 任务分类与智能提醒（V2）
-
-- 19 个内置运维分类：SSL 证书更换、服务器/域名/云服务/软件授权续费、服务器巡检、数据库巡检、数据备份检查、数据恢复演练、系统补丁、安全扫描、权限审计、凭证轮换、日志清理、网络巡检、应用健康检查、容量检查、灾备演练、其他。
-- 分类包含图标、颜色、排序、启停与**默认提醒策略**（不提醒 / N 天后 / N 星期后 / N 个月后 / N 年后 + 具体时分）。
-- 新增任务时可选择分类，系统按分类策略自动计算提醒时间；用户手动改过时间后，切换分类不会再覆盖。
-- 支持「使用分类默认时间」按钮与「明天 / 1 星期 / 1 个月 / 3 个月 / 6 个月 / 1 年」快捷提醒。
-- 支持填写**真实到期时间**与提前提醒天数，提醒时间与到期时间分开保存。
-- 分类管理页支持新增/编辑自定义分类、图标与颜色、排序、启停、恢复内置默认策略；内置分类不可删除，被使用的自定义分类需改为停用。
-
-### 任务管理
-
-- 新增 / 编辑 / 删除任务，任务包含标题、描述、分类、提醒时间、重复类型与重复规则。
-- 三种重复类型：不重复、每周（指定星期几）、每月（指定日期）。
-- 每月 31 日等不存在日期自动收敛到当月最后一天，之后月份仍按原始日期计算。
-- 任务状态：待处理、已延迟、已完成、已取消；逾期由当前时间动态计算，不持久化。
-- 「待处理」列表按**自然日**分组（逾期日期在前、今日、未来日期升序），分组可折叠/展开，支持「全部展开 / 全部折叠」。
-- 分组头部展示日期、星期、昨天/今天/明天标签与数据库统计的任务数量。
-- 待处理页与全部任务页均提供右上角刷新按钮；手动刷新会补齐周期记录并校准通知。
-- 「全部任务」列表支持数据库分页（每页 20 条）、标题/描述搜索、状态筛选、**分类筛选**、日期范围筛选、重复类型筛选、按提醒/完成时间排序。
-- 任务卡片展示分类、状态、提醒时间、重复/延迟标识与到期时间；菜单支持完成、延迟、生成下次待办、完成并生成、编辑、取消、停止重复、删除。
-- 任务详情页展示基础信息、各时间字段、分类、到期时间、任务链与完整操作轨迹。
-
-### 生成下次待办（V2 新增）
-
-- 独立于周期重复的「复用本次任务」能力，适合时间不固定的重复性运维工作。
-- 「生成下次待办」不改变原任务状态；「完成并生成下次待办」在两个动作的同一 SQLite 事务内完成。
-- 新任务继承标题、描述、分类，按分类策略计算下一次提醒时间；不继承完成时间、操作日志、延迟次数、原到期时间与周期规则。
-- 原任务与新任务通过 `source_task_id` / `task_chain_id` 关联，详情页可查看任务链。
-- 存在同源待办或原任务为周期任务时会提示，用户明确确认后才允许重复创建。
-
-### 提醒与周期
-
-- 系统本地通知：即使 App 在后台或进程被回收，也会由系统闹钟触发提醒。
-- 通知内置三个操作：已处理 / 稍后提醒 / 查看任务。
-- 五种延迟选项：10 分钟、1 小时、1 星期、1 个月、3 个月；月按自然月计算。
-- 延迟只改变本次执行记录的提醒时间，不改变周期规则。
-- 周期任务按时间滚动生成独立的执行记录；上一周期未处理时保留两条记录，互不覆盖。
-- 支持「停止重复提醒」，终止后续周期生成，当前待处理记录仍可处理。
-- App 启动 / 回到前台 / 手动刷新时补齐执行记录并校准系统通知，清理残留通知。
-
-### AI 助手（V2 增强）
-
-- 兼容 OpenAI Chat Completions 协议的任意服务，支持流式输出、Markdown、停止生成、重新生成、消息复制、历史会话。
-- 查询类工具：当前时间、今日任务、指定日期、日期区间、逾期、待处理、关键词搜索、任务统计、周期计划推算、任务详情、分类列表/详情/默认提醒策略。
-- **业务操作**：AI 通过 `prepare_*` 工具生成待确认计划（新增/修改/删除/完成/延迟/生成下次待办/完成并生成/批量新增/批量删除），
-  聊天页以**原生确认卡片**展示结构化差异，用户点击「确认执行」后才写入数据库。
-- 操作计划保存于 `ai_task_operations`，默认 30 分钟有效；重复执行、已取消、已过期、任务已被其他页面修改时一律拒绝。
-- 批量操作单事务提交，任一条不合法则整体不执行。
-- 模型不支持 Tool Calling 时自动降级为「本地任务摘要注入」模式（该模式下不具备写操作能力）。
-- API Key 仅保存在系统安全存储，日志输出前脱敏。
-
-### 其他
-
-- 浅色 / 深色 / 跟随系统主题，默认简体中文。
-- Material 3 设计，状态同时使用颜色、图标与文字区分。
-- 加载 / 空数据 / 失败 / 二次确认等状态完整覆盖。
-- 全局任务变更通知：任一页面或 AI 完成写操作后，其他列表自动重新查询 SQLite。
-
----
-
-## 2. 运行环境
-
-| 项目 | 版本 |
+| Platform | Status |
 | --- | --- |
-| Flutter | 3.44.4（stable） |
-| Dart | 3.12.2 |
-| Android | minSdk 24，compileSdk 37（ML Kit 中文模型随包） |
-| iOS | 15.5+（ML Kit 中文识别要求，需补 Podfile，见 OCR.md） |
+| Android | Supported (minSdk 24, compileSdk 37) |
+| iOS | Supported (iOS 15.5+ per ML Kit requirement) |
+| Web / desktop | Not supported (`sqflite` and local notifications are mobile-only) |
 
-## 3. 启动方式
+The repository does not include screenshots or a brand logo asset; the launcher icon is
+the generated Flutter template icon.
 
-```bash
-flutter pub get
-flutter run
+## Architecture
+
+```text
+Presentation → Domain → Data
+      ↘ App (wiring) ↙
+        Core (infrastructure, no business pages)
 ```
 
-指定设备：
+- Presentation never opens the database directly, never writes SQL, and never keeps a
+  `BuildContext` inside a domain service.
+- Every piece of business data has exactly one source of truth (task state = SQLite).
+- Security-sensitive code lives in `core/security` and `features/authenticator`. All AI
+  traffic passes a single funnel: `OpenAiClient` with `AiOutboundGuard`.
+- These rules are enforced by `test/architecture_guard_test.dart`.
 
-```bash
-flutter devices
-flutter run -d <deviceId>
-```
+Further reading: [docs/MODULE_INDEX.md](docs/MODULE_INDEX.md),
+[ARCHITECTURE.md](ARCHITECTURE.md), [DATABASE.md](DATABASE.md),
+[SECURITY.md](SECURITY.md), [NOTIFICATION.md](NOTIFICATION.md), [OCR.md](OCR.md),
+[AI_ASSISTANT.md](AI_ASSISTANT.md), [BACKUP.md](BACKUP.md), [MFA.md](MFA.md),
+[KNOWLEDGE_BASE.md](KNOWLEDGE_BASE.md).
 
-## 4. 使用说明
+## Technology stack
 
-1. 首次启动进入「待处理」页，点击右下角「新建任务」。
-2. 选择任务分类：系统会按分类策略自动填入提醒时间；也可以手动改时间、点快捷提醒或「使用分类默认时间」。
-3. 需要记录证书/服务到期日时，打开「更多设置」填写实际到期时间与提前提醒天数，提醒时间会按提前天数自动计算。
-4. 保存后会自动注册系统通知；首次需要授予通知权限（首页横幅与设置页均可申请）。
-5. 已完成或待处理任务都可以在卡片菜单选择「生成下次待办」，或「完成并生成下次待办」。
-6. 「全部任务」页可检索历史记录、按分类/状态/日期/重复类型筛选。
-7. 设置 → 任务分类管理：维护分类、图标、颜色与默认提醒策略。
-8. 设置 → AI 服务配置：填写服务名称、Base URL（可带或不带 `/v1`）、API Key、模型，可先「测试连接」。
-9. 待处理页右上角或「设置 → IT 资产」进入资产页，点「识别资产」拍照/选图；识别完成后先核对原文，再点「发送并分析」。
-10. 在预览页逐条确认资产字段（有警告的条目建议展开核对来源行），确认后导入；可勾选「为有到期时间的资产创建续费提醒」。
-11. 资产详情页可「生成续费提醒」，提醒时间为「到期日 − 提前天数」，生成后任务出现在待处理列表。
-12. 设置 → 提醒健康检查：查看权限与调度状态；换机/长期未打开后，可点「立即修复通知」手动校准；
-    可发送测试通知确认系统通知链路正常。
+| Concern | Choice |
+| --- | --- |
+| Framework | Flutter 3.44.x / Dart 3.12.x |
+| UI | Material 3 |
+| State management | `flutter_riverpod` 3.x (`Notifier` + immutable state) |
+| Routing | `go_router` 18 (`StatefulShellRoute.indexedStack`, three tabs) |
+| Database | `sqflite` (hand-written `toMap` / `fromMap`, schema v7) |
+| Local notifications | `flutter_local_notifications` + `timezone` / `flutter_timezone` |
+| HTTP (AI only) | `dio` with SSE parsing |
+| Preferences / secrets | `shared_preferences` / `flutter_secure_storage` |
+| OCR / barcode | `google_mlkit_text_recognition`, `google_mlkit_barcode_scanning` |
+| Images | `image_picker` / `image_cropper` / `image` |
+| i18n | `flutter_localizations` + `intl` + `gen_l10n` (ARB) |
+| Utilities | `crypto`, `pointycastle`, `qr_flutter`, `flutter_markdown_plus` |
 
-## 5. 常用命令
+Pinned on purpose: `google_mlkit_text_recognition` 0.17.x and `image_cropper` 12.x.
+Newer releases require Flutter ≥ 3.47, which is incompatible with the current SDK.
 
-```bash
-dart format .          # 格式化
-flutter analyze        # 静态分析
-flutter test           # 单元与组件测试
-flutter build apk --debug
-flutter build ios --simulator --no-codesign
-```
-
-## 6. 目录结构
+## Project structure
 
 ```text
 lib/
-├── main.dart                     # 启动引导：数据库/时区/存储/通知初始化
+├── main.dart                 # bootstrap: locale, database, timezone, storage, notifications
 ├── app/
-│   ├── app.dart                  # MaterialApp.router、主题、本地化
-│   ├── providers/                # 依赖装配（按模块拆分，app_providers 只做聚合导出）
-│   ├── router/                   # go_router 配置与路径常量
-│   ├── theme/                    # Material 3 主题与状态语义色
-│   └── presentation/             # 主框架、通知与生命周期协调器
+│   ├── app.dart              # MaterialApp.router, theme, localization wiring
+│   ├── providers/            # DI, one file per module (app_providers re-exports)
+│   ├── router/               # go_router configuration and route constants
+│   ├── theme/                # Material 3 theme and status colors
+│   ├── shell/                # global AI floating entry
+│   └── presentation/         # main shell, notification coordinator
 ├── core/
-│   ├── constants/                # 常量、文案、存储键
-│   ├── database/                 # 打开/迁移入口；schema/ 与 migrations/ 分版本维护
-│   ├── exceptions/               # 统一异常模型
-│   ├── services/                 # 通知、时区、配置、安全存储、图片、OCR、系统设置跳转
-│   ├── models/                   # OCR 结果模型（与识别引擎解耦）
-│   ├── utils/                    # 日期、ID、日志、校验、防抖、平台、OCR 布局解析
-│   └── widgets/                  # 通用加载/空态/错误态/弹窗/提示
-└── features/
-    ├── home/                     # Tab1 待处理任务（自然日分组 + 折叠）
-    ├── tasks/
-    │   ├── data/                 # models / dao / repositories（含分类）
-    │   ├── domain/services/      # 周期、策略、分组、生成下次待办、变更通知、通知对账
-    │   └── presentation/         # 页面、providers、组件（分类选择、生成弹窗）
-    ├── ai_assistant/
-    │   ├── data/                 # 会话、操作计划模型与 DAO、配置仓储
-    │   ├── domain/               # OpenAI 客户端、工具注册、操作分发、Token 预算
-    │   └── presentation/         # 聊天页、确认卡片、配置页、providers
-    ├── assets/                   # V3：IT 资产
-    │   ├── data/                 # 资产 / 识别批次 / 任务关联模型、DAO、仓储
-    │   ├── domain/services/      # 字段提取、AI 解析、证据校验、识别编排、导入、任务联动
-    │   └── presentation/         # 列表、识别、预览、详情页与表单、providers
-    └── settings/                 # 设置页、分类管理、提醒健康检查、主题状态
-test/
-├── helpers/test_env.dart         # 内存数据库 + 假通知服务的测试环境
-├── helpers/asset_test_env.dart   # 资产服务测试环境 + 假 AI 客户端
-├── date_time_utils_test.dart
-├── recurrence_service_test.dart
-├── pending_grouper_test.dart     # 自然日分组 + 延迟 + 实例状态
-├── task_category_test.dart       # 分类初始化/管理/提醒策略
-├── task_generation_test.dart     # 生成下次待办与任务链
-├── task_service_test.dart
-├── task_repository_test.dart
-├── database_migration_test.dart  # v1→v2 迁移与历史数据兼容
-├── asset_migration_test.dart     # v2→v3 迁移与唯一索引
-├── asset_import_test.dart        # 去重导入、资产任务联动
-├── asset_ai_parser_test.dart     # AI JSON 容错与证据校验
-├── asset_field_extractor_test.dart # IP / 实例 ID / 日期规则提取
-├── ocr_layout_parser_test.dart   # 坐标行聚合与结构化输出
-├── ai_assistant_test.dart        # 查询工具、操作计划、执行与失效校验
-├── openai_client_test.dart
-├── pending_page_test.dart
-└── widgets_test.dart
+│   ├── constants/            # constants and storage keys
+│   ├── database/             # open/migrate; schema/ and migrations/ per version
+│   ├── exceptions/           # unified error model
+│   ├── localization/         # locale resolver, global string access, context extension
+│   ├── registry/             # feature registry and its localization
+│   ├── security/             # crypto, outbound guard, clipboard, screen protection
+│   ├── services/             # notifications, storage, OCR, timezone, system settings
+│   ├── utils/                # date/time, ids, logging, validation, debounce
+│   └── widgets/              # shared loading/empty/error/dialog helpers
+├── features/                 # tasks, assets, knowledge_base, authenticator,
+│                             # ai_assistant, toolbox, workspace, backup, settings
+└── l10n/
+    ├── app_en.arb            # template (English)
+    ├── app_zh.arb            # Simplified Chinese
+    └── generated/            # gen_l10n output — do not edit
 ```
 
-## 7. 技术选型
+## Getting started
 
-| 能力 | 方案 |
-| --- | --- |
-| 框架 | Flutter + Dart 3 |
-| UI | Material 3 |
-| 状态管理 | `flutter_riverpod`（`Notifier` / `NotifierProvider`） |
-| 路由 | `go_router`（`StatefulShellRoute.indexedStack` 三 Tab） |
-| 数据库 | `sqflite` + `path` / `path_provider` |
-| 本地通知 | `flutter_local_notifications` + `timezone` / `flutter_timezone` |
-| 网络 | `dio`（SSE 流式解析） |
-| 配置 / 密钥 | `shared_preferences` / `flutter_secure_storage` |
-| 本地 OCR | `google_mlkit_text_recognition`（中文模型）+ `image`（预处理） |
-| 图片 | `image_picker` / `image_cropper` |
-| 其他 | `intl`、`logger`、`uuid`、`flutter_markdown_plus` |
+Requirements: Flutter 3.44.x (Dart 3.12.x) plus the Android SDK or Xcode as needed.
 
-### 与原任务说明的差异（及原因）
+```bash
+flutter pub get
+flutter gen-l10n          # regenerate l10n from ARB (also runs as part of the build)
+flutter run
+```
 
-1. **`flutter_markdown` → `flutter_markdown_plus`**：官方包已停止维护并标记由后者替代。
-2. **未启用 `gen-l10n`**：文案统一集中在 `core/constants/app_strings.dart`，并通过 `flutter_localizations` 提供中英文组件本地化，避免同时维护 ARB 与常量两份文案。
-3. **通知按钮统一打开界面**：Android `showsUserInterface = true`、iOS `foreground`，所有操作都在前台 isolate 内写库，避免后台 isolate 注册插件与并发写库风险。
-4. **新增 `notification_state` 字段**：需求要求「通知调度失败可重试」，因此在执行记录上独立记录调度状态。
-5. **V2 未实现「批量修改任务」工具**：`prepare_batch_update_tasks` 未提供。任务定义级修改会重建未来执行记录，批量场景下难以给出一致的前后对比；V2 保留单条 `prepare_update_task`（支持 `scope=series`），其余能力按需求实现。
-6. **分类与任务未建立物理外键**：SQLite `ALTER TABLE` 无法追加外键，v1 升级必须保持历史数据；改为由 `TaskCategoryService` 在写入前校验分类存在且启用。
-7. **OCR 采用「本地识别 + 文本 AI 结构化」**：不接入云端 OCR（避免额外密钥与图片外传），
-   `google_mlkit_text_recognition` 锁定 0.17.1、`image_cropper` 锁定 12.2.1，
-   原因是更高版本要求 Flutter ≥ 3.47，与当前 3.44.4 不兼容。
-8. **表格还原为启发式算法**：不引入表格识别模型，按坐标聚合并把行内坐标交给 AI；
-   复杂合并单元格仍需人工在预览页修正。
-9. **系统设置跳转与电池优化检测使用轻量 MethodChannel**：避免为「打开通知设置」「电池优化状态」
-   两个小功能引入额外插件；iOS 不支持自动跳转时只给出路径提示，不伪造检测结果。
+Everyday checks:
 
-## 8. 数据库
+```bash
+dart format .
+flutter analyze
+flutter test
+```
 
-见 [DATABASE.md](DATABASE.md)。核心是「任务定义」与「任务执行记录」分离；
-V2 增加分类、到期时间、任务链与 AI 操作记录；V3 增加 `assets`、`asset_import_batches`、`asset_task_links`。
+## Android build
 
-## 9. 通知机制
+```bash
+flutter build apk --release --split-per-abi
+flutter build appbundle --release
+```
 
-见 [NOTIFICATION.md](NOTIFICATION.md)。
+- `namespace` and `applicationId` are both `io.github.zgx.toolbox`.
+- `minSdk 24`, `compileSdk 37`, Java 17 with core library desugaring (required by
+  `flutter_local_notifications`).
+- The ML Kit Chinese text-recognition model is bundled by the app itself.
+- The release build currently uses the **debug signing config** inherited from the
+  Flutter template. Configure your own keystore before publishing.
 
-## 10. 架构说明
+Verify the identifier on the built artifact instead of trusting Gradle:
 
-见 [ARCHITECTURE.md](ARCHITECTURE.md)；OCR 与资产识别流程见 [OCR.md](OCR.md)。
+```bash
+$ANDROID_HOME/build-tools/<version>/aapt2 dump badging \
+  build/app/outputs/flutter-apk/app-arm64-v8a-release.apk | head -1
+```
 
-## 11. 编译与测试结果
+## iOS build
 
-| 检查项 | 命令 | 结果 |
-| --- | --- | --- |
-| 依赖解析 | `flutter pub get` | 通过（新增 OCR / 图片 4 个依赖） |
-| 格式化 | `dart format .` | 通过，136 个文件无需改动 |
-| 静态分析 | `flutter analyze` | 通过，0 issue |
-| 单元与组件测试 | `flutter test` | **205 个用例全部通过** |
-| Android 构建 | `flutter build apk --debug` | **未完成**：本环境 Gradle 依赖解析无进展，13m48s 后终止（见下方说明） |
-| iOS 构建 | `flutter build ios --simulator --no-codesign` | 未在当前环境执行 |
+```bash
+flutter build ios --release
+```
 
-测试覆盖：AI 结构化输出兼容（JSON 模式、非 JSON 自动修复、截断提示、片段数组）、
-通知对账（缺失补注册、时间漂移、残留清理、逾期汇总、60 条限额、失败重试、重复注册）、
-OCR 视觉行聚合与结构化输出、IP/实例 ID/日期规则提取、AI JSON 容错与证据校验、
-资产去重导入（新增/更新/无变化/疑似重复）、资产续费提醒联动、v2→v3 迁移与唯一索引、
-分类初始化幂等与策略计算（含月末、闰年、跨年、到期前提醒）、分类管理规则、自然日分组与折叠、
-生成下次待办（继承字段、事务完成、重复防护、任务链、来源删除不级联）、周期计算、状态流转、通知调度与失败降级、
-SQLite 分页/搜索/筛选/排序、v1→v2 迁移与历史数据兼容、AI 查询工具、操作计划生成/确认/取消/过期/并发修改拒绝、批量事务回滚。
+- Bundle identifier: `io.github.zgx.toolbox`; the test target uses
+  `io.github.zgx.toolbox.RunnerTests`.
+- The display name is localized through `ios/Runner/{en,zh-Hans}.lproj/InfoPlist.strings`
+  (ToolBox / 工具匣), and `CFBundleLocalizations` declares `en` and `zh-Hans`.
+- Camera, photo library and Face ID usage descriptions are localized in the same files.
+- The Chinese text-recognition Pod (`GoogleMLKit/TextRecognitionChinese`) has not been
+  verified in this environment; without it Chinese OCR may fall back to the Latin model.
 
-### 本次执行环境说明
+## AI service configuration
 
-- 本机只有 `darwin-x64` 引擎产物，而设备为 arm64；`sqlite3` 3.5.2 的原生库需要通过构建钩子下载。
-  当前沙箱拦截了 `flutter` 包装脚本对 SDK 缓存目录的写入，因此测试通过直接调用
-  `flutter_tools.snapshot test` 执行，并手动将官方预编译 `libsqlite3.arm64.macos.dylib`
-  （SHA-256 与包内声明一致）放入 `.dart_tool/hooks_runner` 缓存后运行。
-- 上述操作仅影响本机验证流程，未修改任何项目代码或依赖版本。
-- Android / iOS 构建仍受限于本机环境（Flutter 缓存写入受限、Maven 网络、Xcode/CocoaPods 不完整），
-  **未声称**完成真机或模拟器构建验证。
-- 本次 V3.1.3 修改了 `AndroidManifest.xml`（移除 `USE_EXACT_ALARM`）与 `MainActivity.kt`，
-  **必须重新完整构建并安装**，`flutter run` / Hot Reload 不会应用原生改动；
-  仅用旧安装包测试仍然会看到"点击无跳转"。
+1. Open **Settings → AI service configuration**.
+2. Fill in the service name, base URL (with or without `/v1`), API key, model,
+   temperature, max tokens and timeout, and choose whether to enable streaming and tool
+   calling.
+3. Use **Test connection** before saving.
 
-## 12. 已知限制
+Notes:
 
-- **通知送达不保证 100% 准时**：系统强制停止应用、关闭通知权限、Android 电池优化/后台限制、未授予精确闹钟权限、iOS 待调度通知上限（64 条）等情况下，提醒可能延迟或不送达。App 内会提示权限状态，并提供健康检查页。
-- **「已注册」不等于「已送达」**：健康页的已注册数量只表示通知已交给系统调度。
-- **Android 强制停止后无法送达**：系统会清除闹钟，需用户再次手动打开 App 后由对账补齐。
-- **滚动窗口 60 条**：长期不打开 App 时，超出窗口的提醒不会被注册，回前台后递补。
-- **厂商后台策略无法检测**：健康页对无法通过系统接口判断的限制显示「未知」，不伪造结果。
-- **精确闹钟授权页可能被 OEM 移除**：已做「应用授权页 → 系统闹钟列表 → 应用详情页」三级降级，
-  仍打不开时界面给出手动设置路径，不会静默无响应。
-- **通知操作会打开 App**：未实现纯后台静默完成。
-- **AI 依赖网络与第三方服务**：服务不可用、限流、余额不足时会以中文错误提示，不影响任务管理功能。
-- **AI 写操作需要确认**：不支持纯后台自动执行；计划 30 分钟过期。
-- **不支持批量修改任务**：见第 7 节差异说明。
-- **Web / 桌面端不支持**：`sqflite` 与本地通知面向 Android/iOS。
-- **未做签名配置**：Release 构建沿用 Flutter 模板的 debug 签名，正式发布需替换为自有签名。
-- **OCR 识别质量受截图影响**：反光、低对比度小字会降低准确率；表格还原是启发式算法，
-  合并单元格等复杂布局需人工修正（详见 [OCR.md](OCR.md)）。
-- **AI 分析仍可能错配字段**：本地校验只能发现「原文中不存在的值」，预览页必须人工确认。
-- **个别模型仍可能不返回 JSON**：已请求 `response_format` 并做一次自动修复；
-  若仍失败，可在识别页「查看 AI 原始返回」，或换用支持 JSON 输出的模型、调大「最大输出 Token」。
-- **推理模型正文可能为空**：测试连接会提示「仅返回推理内容但连接成功」；
-  资产识别会先尝试从推理内容提取 JSON，再自动重试一次要求直接输出 JSON，仍失败则提示更换模型。
-- **iOS 中文识别需补 Pod**：`GoogleMLKit/TextRecognitionChinese`，本机未验证；未安装时中文识别可能退化。
-- **原始图片不落库**：导入后不保留截图，后续如需复核只能重新截图识别。
+- The API key is stored in platform secure storage, never in SQLite or logs.
+- All model traffic goes through a single client with an outbound guard that blocks
+  credential-looking user input and masks business data before sending.
+- Without tool calling, the assistant falls back to injecting a local task summary and
+  loses write capability.
 
-## 13. 版本记录
+## Privacy and security
 
-见 [CHANGELOG.md](CHANGELOG.md)。
+- Core business data (tasks, assets, knowledge documents, chat history, preferences)
+  lives in a local SQLite database inside the app sandbox.
+- OCR runs fully on-device; images are not uploaded and are not kept after import.
+- TOTP codes are generated offline. MFA secrets live in platform secure storage, are
+  excluded from regular backups, and are only accessible after device authentication.
+- Network tools (DNS, SSL, HTTP, TCP) contact only the host you enter.
+- The AI assistant sends data to **the endpoint you configure**. Only text you approve
+  is sent; images are never sent. Sensitive pages are excluded from AI context.
+- Backups: a regular business backup (tasks, assets, knowledge, chat, tool preferences)
+  and a separate encrypted MFA backup. Both use AES-256-GCM with a PBKDF2-derived key.
+  The regular backup deliberately excludes MFA secrets and API keys.
+- Android system backup is disabled for this app; use the in-app encrypted backup.
+- The app has not undergone third-party security certification.
+
+## Internationalization
+
+- Supported locales: **English (`en`)** and **Simplified Chinese (`zh`)**.
+- The language follows the system by default. A manual override is available in
+  **Settings → Language** and is persisted in the `app.locale` preference.
+- Resolution matches the system locale list by language code in priority order.
+  `zh_TW` / `zh_HK` intentionally fall back to Simplified Chinese; unsupported languages
+  fall back to English.
+- Switching language takes effect immediately: no restart, no database reinitialization,
+  no task or notification regeneration.
+- Built-in categories and tool names resolve from stable IDs at display time.
+  **User-created content (task titles, custom categories, documents, tags, asset names)
+  is never translated.**
+- Dates and numbers use the current locale; the 12/24-hour clock follows the system
+  setting rather than the language.
+- Local notifications use the language that was active when they were scheduled.
+
+Details and the workflow for adding a language:
+[docs/INTERNATIONALIZATION.md](docs/INTERNATIONALIZATION.md).
+
+## Package migration
+
+The application ID changed from `com.example.zodiac` to `io.github.zgx.toolbox` in
+V3.4.0. Android and iOS treat this as a **different app**: it cannot be installed over
+the old version and cannot read the old app's private data.
+
+Migration path (manual, by design):
+
+1. In the **old** app: export a regular encrypted backup and a separate MFA backup.
+   Keep both passwords.
+2. Install the new build.
+3. Import the regular backup, then the MFA backup.
+4. Re-enter the AI base URL, model and API key.
+5. Re-grant notification, exact-alarm, camera, photo and biometric permissions, and let
+   the app reschedule reminders.
+6. Verify tasks, assets, documents, attachments and MFA codes before uninstalling the
+   old app.
+
+Existing backup files remain importable: the header records the app version that created
+the file, and decryption derives its authenticated data from that recorded version rather
+than from the currently running one.
+
+See [docs/PACKAGE_MIGRATION.md](docs/PACKAGE_MIGRATION.md).
+
+## Known limitations
+
+- **Reminder delivery is not guaranteed.** Forced stop, disabled notifications, vendor
+  battery restrictions, missing exact-alarm permission and the iOS pending-notification
+  limit can delay or drop reminders. The app reports permission state and offers a
+  health-check page.
+- **"Scheduled" is not "delivered".** The health page counts notifications handed to the
+  OS, not delivered ones.
+- **Vendor background restrictions cannot be detected.** The health page shows
+  "unknown" instead of guessing.
+- **Notification actions open the app.** Fully silent background handling is not
+  implemented.
+- **AI requires network access** and a working third-party endpoint. Failures are
+  reported in the UI and never block task management.
+- **AI writes require confirmation** and plans expire after 30 minutes.
+- **Batch update of tasks is not implemented**; single-task update supports
+  `scope=series`.
+- **No web or desktop support.**
+- **Release signing is not configured** (debug signing is used).
+- **OCR quality depends on the screenshot.** Table reconstruction is heuristic and
+  merged cells may need manual correction.
+- **AI field mapping can still be wrong.** The preview step must be reviewed by the user.
+- **Original images are not stored**, so re-checking an import requires a new capture.
+- **Some UI text is not translated yet.** V3.4.0 covers the app shell, tasks, workspace,
+  knowledge base home, settings, the feature registry, built-in categories, notifications
+  and error mapping. Remaining deep pages (asset OCR flow, MFA detail, AI chat internals,
+  knowledge editor) still render Chinese source strings; the follow-up work is tracked in
+  [docs/INTERNATIONALIZATION.md](docs/INTERNATIONALIZATION.md).
+
+## Development conventions
+
+- Read [AGENTS.md](AGENTS.md) first — it is the single global rule set.
+- Do not change the database file name, notification channel IDs, secure-storage prefixes
+  or backup format versions when renaming the app.
+- User-visible strings must come from `AppLocalizations` (`context.l10n` in widgets,
+  `AppL10n.strings` in services). Do not hardcode UI text.
+- Regenerate l10n after editing ARB files; never edit `lib/l10n/generated/*` by hand.
+- `dart format .` → `flutter analyze` → `flutter test` must all pass before merging.
+
+## Contributing
+
+1. Open an issue describing the bug or proposal.
+2. Create a focused branch and follow the existing layering rules.
+3. Add or update tests; do not delete or weaken existing assertions.
+4. Update `CHANGELOG.md` and any affected module document.
+5. Run the full gate: `dart format .`, `flutter analyze`, `flutter test`.
+
+## License
+
+This repository does **not** contain a `LICENSE` file, so no license is granted or
+implied. Contact the author before reusing the code.

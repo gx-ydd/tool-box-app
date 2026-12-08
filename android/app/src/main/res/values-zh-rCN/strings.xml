@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 简体中文桌面名称。 -->
+<resources>
+    <string name="app_name">工具匣</string>
+</resources>

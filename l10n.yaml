@@ -1,0 +1,13 @@
+# flutter gen-l10n 配置（V3.4.0 引入）。
+#
+# 约定：
+# - `app_en.arb` 是模板文件，新增 Key 一律先加英文，再补 `app_zh_Hans.arb`；
+# - 生成代码位于 `lib/l10n/generated/`，**禁止手工修改**；
+# - `untranslated-messages-file` 用于发现缺失的简体中文翻译，不参与打包。
+arb-dir: lib/l10n
+template-arb-file: app_en.arb
+output-localization-file: app_localizations.dart
+output-class: AppLocalizations
+output-dir: lib/l10n/generated
+untranslated-messages-file: untranslated_messages.json
+nullable-getter: false

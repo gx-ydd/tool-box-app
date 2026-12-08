@@ -233,10 +233,14 @@ class MfaBackupService {
     final plaintext = _encryptionService.decrypt(
       payload: encrypted,
       password: password,
+      // AAD 必须使用**文件头记录的应用版本**：AAD 参与认证，
+      // 若用当前版本重建，升级后旧版本导出的合法备份会校验失败。
       aad: _buildAad(
         formatVersion: formatVersion,
         createdAt: createdAt,
         accountCount: declaredCount,
+        appVersion:
+            (document['app_version'] as String?) ?? AppConstants.appVersion,
       ),
     );
 
@@ -407,13 +411,19 @@ class MfaBackupService {
     throw const AppException(AppErrorType.validation, '备份文件缺少必要字段，可能已损坏');
   }
 
+  /// 构造 AAD（附加认证数据）。
+  ///
+  /// [appVersion] 在加密时使用当前版本，在解密时必须使用**备份文件头里
+  /// 记录的版本**，否则应用升级后旧备份会因 AAD 不一致而无法通过认证
+  /// （表现为「备份文件已被篡改」）。这是跨版本恢复的关键兼容点。
   List<int> _buildAad({
     required int formatVersion,
     required DateTime createdAt,
     required int accountCount,
+    String? appVersion,
   }) {
     final text =
-        '$format|$formatVersion|$backupType|${AppConstants.appVersion}|'
+        '$format|$formatVersion|$backupType|${appVersion ?? AppConstants.appVersion}|'
         '${DateTimeUtils.toUtcMs(createdAt)}|$accountCount';
     return utf8.encode(text);
   }

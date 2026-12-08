@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/theme/app_theme.dart';
-import '../../../../core/constants/app_strings.dart';
 import '../../../../core/exceptions/app_exception.dart';
+import '../../../../core/localization/l10n_context.dart';
+import '../../../../core/utils/date_time_utils.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../../data/models/snooze_option.dart';
 import '../../data/models/task_instance.dart';
@@ -32,12 +33,12 @@ Future<SnoozeOption?> showSnoozeSheet(BuildContext context) {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Text(
-                    AppStrings.snoozeTitle,
+                    context.l10n.snoozeTitle,
                     style: theme.textTheme.titleMedium,
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    AppStrings.snoozeDescription,
+                    context.l10n.snoozeDescription,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -74,7 +75,7 @@ class TaskActions {
     try {
       await ref.read(taskActionControllerProvider).complete(instance.id);
       if (context.mounted) {
-        showAppSnack(context, AppStrings.taskCompleted);
+        showAppSnack(context, context.l10n.taskCompleted);
       }
       return true;
     } on AppException catch (error) {
@@ -107,18 +108,21 @@ class TaskActions {
                   AppSpacing.xl,
                   AppSpacing.sm,
                 ),
-                child: Text('处理运维任务', style: theme.textTheme.titleMedium),
+                child: Text(
+                  context.l10n.taskHandleTitle,
+                  style: theme.textTheme.titleMedium,
+                ),
               ),
               ListTile(
                 leading: const Icon(Icons.check_circle_outline_rounded),
-                title: const Text('仅标记完成'),
-                subtitle: const Text('本次任务结束，不生成新的待办'),
+                title: Text(context.l10n.taskOnlyComplete),
+                subtitle: Text(context.l10n.taskOnlyCompleteSubtitle),
                 onTap: () => Navigator.of(sheetContext).pop('complete'),
               ),
               ListTile(
                 leading: const Icon(Icons.autorenew_rounded),
-                title: const Text('完成并生成下次待办'),
-                subtitle: const Text('按分类策略自动安排下一次提醒'),
+                title: Text(context.l10n.taskCompleteAndGenerate),
+                subtitle: Text(context.l10n.taskCompleteAndGenerateSubtitle),
                 onTap: () => Navigator.of(sheetContext).pop('next'),
               ),
               const SizedBox(height: AppSpacing.sm),
@@ -151,7 +155,9 @@ class TaskActions {
     if (context.mounted) {
       showAppSnack(
         context,
-        '已生成下次待办，将于 ${_formatAt(result.instance.reminderAt)} 提醒。',
+        context.l10n.taskGeneratedNext(
+          DateTimeUtils.formatDateTime(result.instance.reminderAt),
+        ),
       );
     }
     return true;
@@ -173,17 +179,12 @@ class TaskActions {
     if (context.mounted) {
       showAppSnack(
         context,
-        '已生成下次待办，将于 ${_formatAt(result.instance.reminderAt)} 提醒。',
+        context.l10n.taskGeneratedNext(
+          DateTimeUtils.formatDateTime(result.instance.reminderAt),
+        ),
       );
     }
     return true;
-  }
-
-  static String _formatAt(DateTime value) {
-    final local = value.toLocal();
-    final hour = local.hour.toString().padLeft(2, '0');
-    final minute = local.minute.toString().padLeft(2, '0');
-    return '${local.year} 年 ${local.month} 月 ${local.day} 日 $hour:$minute';
   }
 
   /// 延迟提醒。
@@ -197,7 +198,7 @@ class TaskActions {
     try {
       await ref.read(taskActionControllerProvider).snooze(instance.id, option);
       if (context.mounted) {
-        showAppSnack(context, AppStrings.snoozedMessage);
+        showAppSnack(context, context.l10n.snoozedMessage);
       }
       return true;
     } on AppException catch (error) {
@@ -216,16 +217,16 @@ class TaskActions {
   ) async {
     final confirmed = await showConfirmDialog(
       context,
-      title: AppStrings.cancelTask,
-      message: '取消后本次任务不再提醒，也不会计入完成数量。',
-      confirmText: AppStrings.cancelTask,
+      title: context.l10n.taskCancelThis,
+      message: context.l10n.taskCancelMessage,
+      confirmText: context.l10n.taskCancelThis,
       destructive: true,
     );
     if (!confirmed) return false;
     try {
       await ref.read(taskActionControllerProvider).cancel(instance.id);
       if (context.mounted) {
-        showAppSnack(context, AppStrings.cancelled);
+        showAppSnack(context, context.l10n.taskCancelled);
       }
       return true;
     } on AppException catch (error) {
@@ -244,16 +245,16 @@ class TaskActions {
   ) async {
     final confirmed = await showConfirmDialog(
       context,
-      title: AppStrings.delete,
-      message: '删除后将取消所有未处理的提醒，并停止后续周期生成；已完成的历史记录会保留。',
-      confirmText: AppStrings.delete,
+      title: context.l10n.commonDelete,
+      message: context.l10n.taskDeleteMessage,
+      confirmText: context.l10n.commonDelete,
       destructive: true,
     );
     if (!confirmed) return false;
     try {
       await ref.read(taskActionControllerProvider).deleteTask(taskId);
       if (context.mounted) {
-        showAppSnack(context, AppStrings.taskDeleted);
+        showAppSnack(context, context.l10n.taskDeleted);
       }
       return true;
     } on AppException catch (error) {
@@ -272,15 +273,15 @@ class TaskActions {
   ) async {
     final confirmed = await showConfirmDialog(
       context,
-      title: AppStrings.stopRepeat,
-      message: AppStrings.stopRepeatConfirm,
-      confirmText: AppStrings.ok,
+      title: context.l10n.stopRepeat,
+      message: context.l10n.stopRepeatConfirm,
+      confirmText: context.l10n.commonOk,
     );
     if (!confirmed) return false;
     try {
       await ref.read(taskActionControllerProvider).stopRepeat(taskId);
       if (context.mounted) {
-        showAppSnack(context, AppStrings.repeatStopped);
+        showAppSnack(context, context.l10n.repeatStopped);
       }
       return true;
     } on AppException catch (error) {

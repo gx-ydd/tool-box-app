@@ -8,6 +8,7 @@ import 'package:zodiac/features/authenticator/presentation/pages/mfa_categories_
 import 'package:zodiac/features/knowledge_base/presentation/pages/knowledge_category_manage_page.dart';
 
 import 'helpers/test_env.dart';
+import 'helpers/l10n_test_env.dart';
 
 /// 输入框表单对话框的控制器生命周期回归。
 ///
@@ -51,6 +52,9 @@ void main() {
     double bottomInset = 0,
   }) {
     return MaterialApp(
+      locale: chineseTestLocale,
+      localizationsDelegates: testLocalizationsDelegates,
+      supportedLocales: testSupportedLocales,
       theme: AppTheme.light(),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(
@@ -136,6 +140,9 @@ void main() {
       Map<String, String>? result;
       await tester.pumpWidget(
         MaterialApp(
+          locale: chineseTestLocale,
+          localizationsDelegates: testLocalizationsDelegates,
+          supportedLocales: testSupportedLocales,
           theme: AppTheme.light(),
           home: Scaffold(
             body: Center(
@@ -232,7 +239,13 @@ void main() {
             appDatabaseProvider.overrideWithValue(env.database),
             storageServiceProvider.overrideWithValue(env.storageService),
           ],
-          child: MaterialApp(theme: AppTheme.light(), home: page),
+          child: MaterialApp(
+            locale: chineseTestLocale,
+            localizationsDelegates: testLocalizationsDelegates,
+            supportedLocales: testSupportedLocales,
+            theme: AppTheme.light(),
+            home: page,
+          ),
         ),
       );
       // 页面数据来自真实 SQLite 异步查询，不能用 pumpAndSettle

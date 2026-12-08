@@ -6,7 +6,8 @@ import '../../../../app/providers/app_providers.dart';
 import '../../../../app/router/route_path.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/constants/app_constants.dart';
-import '../../../../core/constants/app_strings.dart';
+import '../../../../core/localization/app_locale.dart';
+import '../../../../core/localization/l10n_context.dart';
 import '../../../../core/services/notification_service.dart';
 import '../../../../core/utils/platform_utils.dart';
 import '../../../../core/widgets/app_dialogs.dart';
@@ -23,18 +24,19 @@ final FutureProvider<({int total, int active, int pending})> dataStatsProvider =
       return (total: total, active: active, pending: stats.pendingToday);
     });
 
-/// 设置页：主题、通知权限、AI 配置与数据概览。
+/// 设置页：语言、主题、通知权限、AI 配置与数据概览。
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final themeMode = ref.watch(themeModeProvider);
     final notificationStatus = ref.watch(notificationStatusProvider);
     final config = ref.watch(aiConfigRepositoryProvider).load();
 
     return Scaffold(
-      appBar: AppBar(title: const Text(AppStrings.settings)),
+      appBar: AppBar(title: Text(l10n.settingsTitle)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
           AppSpacing.lg,
@@ -43,7 +45,10 @@ class SettingsPage extends ConsumerWidget {
           AppSpacing.xl,
         ),
         children: <Widget>[
-          const _SectionLabel(AppStrings.appearance),
+          _SectionLabel(l10n.settingsLanguage),
+          const _LanguageCard(),
+          const SizedBox(height: AppSpacing.lg),
+          _SectionLabel(l10n.settingsAppearance),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(AppSpacing.md),
@@ -51,23 +56,23 @@ class SettingsPage extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Text(
-                    AppStrings.themeMode,
+                    l10n.settingsThemeMode,
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   SegmentedButton<ThemeMode>(
-                    segments: const <ButtonSegment<ThemeMode>>[
+                    segments: <ButtonSegment<ThemeMode>>[
                       ButtonSegment<ThemeMode>(
                         value: ThemeMode.system,
-                        label: Text(AppStrings.themeSystem),
+                        label: Text(l10n.settingsThemeSystem),
                       ),
                       ButtonSegment<ThemeMode>(
                         value: ThemeMode.light,
-                        label: Text(AppStrings.themeLight),
+                        label: Text(l10n.settingsThemeLight),
                       ),
                       ButtonSegment<ThemeMode>(
                         value: ThemeMode.dark,
-                        label: Text(AppStrings.themeDark),
+                        label: Text(l10n.settingsThemeDark),
                       ),
                     ],
                     selected: <ThemeMode>{themeMode},
@@ -81,7 +86,7 @@ class SettingsPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
-          const _SectionLabel(AppStrings.notificationSettings),
+          _SectionLabel(l10n.settingsNotifications),
           Card(
             child: Column(
               children: <Widget>[
@@ -91,8 +96,10 @@ class SettingsPage extends ConsumerWidget {
                         ? Icons.notifications_active_outlined
                         : Icons.notifications_off_outlined,
                   ),
-                  title: const Text(AppStrings.notificationPermission),
-                  subtitle: Text(_permissionText(notificationStatus.value)),
+                  title: Text(l10n.settingsNotificationPermission),
+                  subtitle: Text(
+                    _permissionText(context, notificationStatus.value),
+                  ),
                   trailing: TextButton(
                     onPressed: () async {
                       final service = ref.read(notificationServiceProvider);
@@ -105,32 +112,34 @@ class SettingsPage extends ConsumerWidget {
                       if (!context.mounted) return;
                       showAppSnack(
                         context,
-                        granted ? '通知权限已开启' : '未获得通知权限，请到系统设置中手动开启',
+                        granted
+                            ? context.l10n.settingsNotificationGrantedTip
+                            : context.l10n.settingsNotificationDeniedTip,
                         isError: !granted,
                       );
                     },
-                    child: const Text('申请'),
+                    child: Text(l10n.commonApply),
                   ),
                 ),
                 ListTile(
                   leading: const Icon(Icons.health_and_safety_outlined),
-                  title: const Text('提醒健康检查'),
-                  subtitle: const Text('权限、精确闹钟、调度数量与异常记录'),
+                  title: Text(l10n.settingsNotificationHealth),
+                  subtitle: Text(l10n.settingsNotificationHealthSubtitle),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => context.push(RoutePath.notificationHealth),
                 ),
                 if (PlatformUtils.isAndroid)
                   ListTile(
                     leading: const Icon(Icons.alarm_on_outlined),
-                    title: const Text('精确闹钟'),
+                    title: Text(l10n.settingsExactAlarm),
                     subtitle: Text(
                       (notificationStatus.value?.exactAlarmAllowed ?? false)
-                          ? '已允许精确提醒'
-                          : AppStrings.exactAlarmDenied,
+                          ? l10n.settingsExactAlarmAllowed
+                          : l10n.settingsExactAlarmDenied,
                     ),
                     trailing:
                         (notificationStatus.value?.exactAlarmAllowed ?? false)
-                        ? const Text('已授权')
+                        ? Text(l10n.commonGranted)
                         : TextButton(
                             onPressed: () async {
                               final result = await ref
@@ -146,72 +155,72 @@ class SettingsPage extends ConsumerWidget {
                                     ExactAlarmRequestOutcome.failed,
                               );
                             },
-                            child: const Text('去设置'),
+                            child: Text(l10n.commonGoToSettings),
                           ),
                   ),
               ],
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
-          const _SectionLabel('任务分类'),
+          _SectionLabel(l10n.settingsTaskCategories),
           Card(
             child: ListTile(
               leading: const Icon(Icons.category_outlined),
-              title: const Text('任务分类管理'),
-              subtitle: const Text('维护分类、图标与默认提醒策略'),
+              title: Text(l10n.categoryManageTitle),
+              subtitle: Text(l10n.settingsTaskCategoriesSubtitle),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => context.push(RoutePath.categories),
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
-          const _SectionLabel('IT 资产'),
+          _SectionLabel(l10n.settingsAssets),
           Card(
             child: ListTile(
               leading: const Icon(Icons.inventory_2_outlined),
-              title: const Text(AppStrings.assetsTitle),
-              subtitle: const Text('拍照识别资产、管理到期时间与续费提醒'),
+              title: Text(l10n.assetListTitle),
+              subtitle: Text(l10n.settingsAssetsSubtitle),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => context.push(RoutePath.assets),
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
-          const _SectionLabel(AppStrings.aiService),
+          _SectionLabel(l10n.settingsAiService),
           Card(
             child: ListTile(
               leading: const Icon(Icons.smart_toy_outlined),
-              title: const Text(AppStrings.aiSettingsTitle),
+              title: Text(l10n.aiSettingsTitle),
               subtitle: Text(
                 config.isConfigured
                     ? '${config.name} · ${config.model}'
-                    : AppStrings.assistantNotConfigured,
+                    : l10n.aiNotConfigured,
               ),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => context.push(RoutePath.aiSettings),
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
-          const _SectionLabel('安全与备份'),
+          _SectionLabel(l10n.settingsSecurityBackup),
           Card(
             child: Column(
               children: <Widget>[
                 ListTile(
                   leading: const Icon(Icons.shield_outlined),
-                  title: const Text('虚拟 MFA 身份验证器'),
-                  subtitle: const Text('标准 TOTP 验证码，密钥保存在系统安全存储'),
+                  title: Text(l10n.settingsMfa),
+                  subtitle: Text(l10n.settingsMfaSubtitle),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => context.push(RoutePath.mfa),
                 ),
                 ListTile(
                   leading: const Icon(Icons.lock_outline_rounded),
-                  title: const Text('验证器加密备份'),
-                  subtitle: const Text('独立加密文件，不包含在普通备份中'),
+                  title: Text(l10n.settingsMfaBackup),
+                  subtitle: Text(l10n.settingsMfaBackupSubtitle),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => context.push(RoutePath.mfaBackup),
                 ),
                 ListTile(
                   leading: const Icon(Icons.backup_outlined),
-                  title: const Text('数据备份与恢复'),
-                  subtitle: const Text('任务、资产、知识库、聊天记录与工具偏好'),
+                  title: Text(l10n.settingsDataBackup),
+                  subtitle: Text(l10n.settingsDataBackupSubtitle),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => context.push(RoutePath.backup),
                 ),
@@ -219,10 +228,10 @@ class SettingsPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
-          const _SectionLabel('工作台与知识库'),
+          _SectionLabel(l10n.settingsWorkspaceKnowledge),
           const _WorkspaceSettingsCard(),
           const SizedBox(height: AppSpacing.lg),
-          const _SectionLabel(AppStrings.dataStats),
+          _SectionLabel(l10n.settingsDataStats),
           Card(
             child: Padding(
               padding: const EdgeInsets.symmetric(
@@ -237,19 +246,19 @@ class SettingsPage extends ConsumerWidget {
                     children: <Widget>[
                       Expanded(
                         child: _StatColumn(
-                          label: AppStrings.totalTasks,
+                          label: l10n.settingsStatTotalTasks,
                           value: value == null ? '-' : '${value.total}',
                         ),
                       ),
                       Expanded(
                         child: _StatColumn(
-                          label: AppStrings.activeTasks,
+                          label: l10n.settingsStatActiveTasks,
                           value: value == null ? '-' : '${value.active}',
                         ),
                       ),
                       Expanded(
                         child: _StatColumn(
-                          label: AppStrings.todayPending,
+                          label: l10n.settingsStatPendingToday,
                           value: value == null ? '-' : '${value.pending}',
                         ),
                       ),
@@ -260,34 +269,32 @@ class SettingsPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
-          const _SectionLabel('存储空间'),
+          _SectionLabel(l10n.settingsStorage),
           const StorageUsageSection(),
           const SizedBox(height: AppSpacing.lg),
-          const _SectionLabel(AppStrings.about),
+          _SectionLabel(l10n.settingsAbout),
           Card(
             child: Column(
               children: <Widget>[
-                const ListTile(
-                  leading: Icon(Icons.info_outline_rounded),
-                  title: Text(AppStrings.appName),
-                  subtitle: Text(
-                    '${AppStrings.appEnglishName} · ${AppStrings.appSlogan}',
-                  ),
+                ListTile(
+                  leading: const Icon(Icons.info_outline_rounded),
+                  title: Text(l10n.appName),
+                  subtitle: Text(l10n.appAboutLine),
                 ),
-                const ListTile(
-                  leading: Icon(Icons.description_outlined),
-                  title: Text('应用简介'),
-                  subtitle: Text(AppStrings.appDescription),
+                ListTile(
+                  leading: const Icon(Icons.description_outlined),
+                  title: Text(l10n.settingsAppIntro),
+                  subtitle: Text(l10n.appDescription),
                 ),
                 ListTile(
                   leading: const Icon(Icons.tag_rounded),
-                  title: const Text(AppStrings.version),
-                  trailing: const Text(AppConstants.appVersion),
+                  title: Text(l10n.settingsVersion),
+                  trailing: Text(AppConstants.appVersion),
                 ),
-                const ListTile(
-                  leading: Icon(Icons.lock_outline_rounded),
-                  title: Text('数据存储'),
-                  subtitle: Text('任务与聊天记录保存在本机 SQLite，API Key 保存在系统安全存储'),
+                ListTile(
+                  leading: const Icon(Icons.lock_outline_rounded),
+                  title: Text(l10n.settingsDataStorage),
+                  subtitle: Text(l10n.settingsDataStorageSubtitle),
                 ),
               ],
             ),
@@ -297,14 +304,63 @@ class SettingsPage extends ConsumerWidget {
     );
   }
 
-  String _permissionText(NotificationPermissionStatus? status) {
-    if (status == null) return '正在检查…';
-    if (!status.platformSupported) return '当前平台不支持本地通知';
-    if (!status.granted) return AppStrings.notificationNotGranted;
+  String _permissionText(
+    BuildContext context,
+    NotificationPermissionStatus? status,
+  ) {
+    final l10n = context.l10n;
+    if (status == null) return l10n.settingsNotificationChecking;
+    if (!status.platformSupported) return l10n.settingsNotificationUnsupported;
+    if (!status.granted) return l10n.commonNotGranted;
     if (!status.exactAlarmAllowed) {
-      return '${AppStrings.notificationGranted}，${AppStrings.exactAlarmDenied}';
+      return '${l10n.commonGranted}, ${l10n.settingsExactAlarmDenied}';
     }
-    return AppStrings.notificationGranted;
+    return l10n.commonGranted;
+  }
+}
+
+/// 语言设置：跟随系统 / 简体中文 / English。
+///
+/// 切换立即生效：只更新语言偏好，`MaterialApp` 会按新语言重建
+/// `Localizations` 子树；不重建数据库、不清空页面状态、不重排通知。
+class _LanguageCard extends ConsumerWidget {
+  const _LanguageCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final preference = ref.watch(localePreferenceProvider);
+
+    return Card(
+      child: Column(
+        children: <Widget>[
+          for (final option in AppLocalePreference.values)
+            ListTile(
+              leading: Icon(
+                option.isSystem
+                    ? Icons.phone_iphone_rounded
+                    : Icons.translate_rounded,
+              ),
+              title: Text(switch (option) {
+                AppLocalePreference.system => l10n.settingsLanguageSystem,
+                AppLocalePreference.chinese => l10n.languageChineseSimplified,
+                AppLocalePreference.english => l10n.languageEnglish,
+              }),
+              subtitle: option.isSystem
+                  ? Text(l10n.settingsLanguageSubtitle)
+                  : null,
+              trailing: option == preference
+                  ? Icon(
+                      Icons.check_circle_rounded,
+                      color: Theme.of(context).colorScheme.primary,
+                    )
+                  : null,
+              onTap: () =>
+                  ref.read(localePreferenceProvider.notifier).set(option),
+            ),
+        ],
+      ),
+    );
   }
 }
 
@@ -370,6 +426,7 @@ class _WorkspaceSettingsCardState
     extends ConsumerState<_WorkspaceSettingsCard> {
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final settings = ref.watch(appSettingsServiceProvider);
     final indexMode = ref.watch(knowledgeSearchServiceProvider).indexMode;
     return Card(
@@ -377,8 +434,8 @@ class _WorkspaceSettingsCardState
         children: <Widget>[
           SwitchListTile(
             secondary: const Icon(Icons.dashboard_outlined),
-            title: const Text('显示运维概览'),
-            subtitle: const Text('今日待办、逾期与资产到期统计'),
+            title: Text(l10n.settingsWorkspaceOverview),
+            subtitle: Text(l10n.settingsWorkspaceOverviewSubtitle),
             value: settings.workspaceShowOverview,
             onChanged: (value) async {
               await settings.setWorkspaceShowOverview(value);
@@ -387,7 +444,7 @@ class _WorkspaceSettingsCardState
           ),
           SwitchListTile(
             secondary: const Icon(Icons.star_outline_rounded),
-            title: const Text('显示常用功能'),
+            title: Text(l10n.settingsWorkspaceFavorites),
             value: settings.workspaceShowFavorites,
             onChanged: (value) async {
               await settings.setWorkspaceShowFavorites(value);
@@ -396,7 +453,7 @@ class _WorkspaceSettingsCardState
           ),
           SwitchListTile(
             secondary: const Icon(Icons.history_rounded),
-            title: const Text('显示最近使用'),
+            title: Text(l10n.settingsWorkspaceRecent),
             value: settings.workspaceShowRecentTools,
             onChanged: (value) async {
               await settings.setWorkspaceShowRecentTools(value);
@@ -405,8 +462,8 @@ class _WorkspaceSettingsCardState
           ),
           SwitchListTile(
             secondary: const Icon(Icons.auto_awesome_outlined),
-            title: const Text('启用全局 AI 悬浮入口'),
-            subtitle: const Text('敏感页面会自动隐藏入口'),
+            title: Text(l10n.settingsAiFloating),
+            subtitle: Text(l10n.settingsAiFloatingSubtitle),
             value: settings.aiFloatingEnabled,
             onChanged: (value) async {
               await settings.setAiFloatingEnabled(value);
@@ -415,8 +472,12 @@ class _WorkspaceSettingsCardState
           ),
           ListTile(
             leading: const Icon(Icons.history_edu_outlined),
-            title: const Text('知识版本保留数量'),
-            subtitle: Text('保留最近 ${settings.knowledgeVersionRetention} 个正式版本'),
+            title: Text(l10n.settingsKnowledgeVersionRetention),
+            subtitle: Text(
+              l10n.settingsKnowledgeVersionRetentionSubtitle(
+                settings.knowledgeVersionRetention,
+              ),
+            ),
             trailing: DropdownButton<int>(
               value: settings.knowledgeVersionRetention,
               items: const <int>[10, 20, 30, 50]
@@ -436,7 +497,7 @@ class _WorkspaceSettingsCardState
           ),
           ListTile(
             leading: const Icon(Icons.search_rounded),
-            title: const Text('知识全文检索'),
+            title: Text(l10n.settingsKnowledgeFullTextSearch),
             subtitle: Text(indexMode),
           ),
         ],

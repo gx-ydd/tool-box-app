@@ -10,6 +10,7 @@ import 'package:zodiac/features/workspace/presentation/pages/more_tools_page.dar
 import 'package:zodiac/features/workspace/presentation/pages/workspace_page.dart';
 
 import 'helpers/test_env.dart';
+import 'helpers/l10n_test_env.dart';
 
 /// V3.3.0 工作页与知识库首页的布局回归：
 /// 在真实 Provider 依赖 + 内存 SQLite 下渲染，锁住
@@ -44,6 +45,9 @@ void main() {
           storageServiceProvider.overrideWithValue(env.storageService),
         ],
         child: MaterialApp(
+          locale: chineseTestLocale,
+          localizationsDelegates: testLocalizationsDelegates,
+          supportedLocales: testSupportedLocales,
           theme: AppTheme.light(),
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(

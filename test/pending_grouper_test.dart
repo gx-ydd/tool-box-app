@@ -4,6 +4,9 @@ import 'package:zodiac/features/tasks/data/models/repeat_type.dart';
 import 'package:zodiac/features/tasks/data/models/snooze_option.dart';
 import 'package:zodiac/features/tasks/data/models/task_instance.dart';
 import 'package:zodiac/features/tasks/domain/services/task_grouping_service.dart';
+import 'package:flutter/widgets.dart';
+import 'package:zodiac/core/localization/app_l10n.dart';
+import 'package:zodiac/l10n/generated/app_localizations.dart';
 
 TaskInstance buildInstance({
   required String id,
@@ -28,6 +31,9 @@ TaskInstance buildInstance({
 }
 
 void main() {
+  // 断言针对中文文案：显式固定生效语言（默认回退英文）。
+  setUp(() => AppL10n.debugLocale = const Locale('zh'));
+  final AppLocalizations zh = lookupAppLocalizations(const Locale('zh'));
   const grouping = TaskGroupingService();
 
   group('TaskGroupingService', () {
@@ -43,7 +49,7 @@ void main() {
       expect(groups.first.key, '2026-12-01');
       expect(groups.first.tasks.map((task) => task.id), <String>['b', 'a']);
       expect(groups.first.isToday, isTrue);
-      expect(groups.first.relativeLabel, '今天');
+      expect(groups.first.relativeLabel(zh), '今天');
     });
 
     test('逾期分组优先，未来分组按日期升序', () {
@@ -56,14 +62,14 @@ void main() {
       ], now: now);
 
       expect(
-        groups.map((group) => DateTimeUtils.formatDate(group.day)).toList(),
+        groups.map((group) => DateTimeUtils.dateKey(group.day)).toList(),
         <String>['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-08'],
       );
       expect(groups.first.isOverdueGroup, isTrue);
-      expect(groups.first.relativeLabel, '昨天');
-      expect(groups[1].relativeLabel, '今天');
-      expect(groups[2].relativeLabel, '明天');
-      expect(groups[3].relativeLabel, isNull);
+      expect(groups.first.relativeLabel(zh), '昨天');
+      expect(groups[1].relativeLabel(zh), '今天');
+      expect(groups[2].relativeLabel(zh), '明天');
+      expect(groups[3].relativeLabel(zh), isNull);
     });
 
     test('同一时间的任务按创建时间与 ID 稳定排序', () {
@@ -102,8 +108,8 @@ void main() {
         buildInstance(id: 'next-year', reminderAt: DateTime(2027, 1, 1, 9, 0)),
       ], now: now);
 
-      expect(groups.single.title, '2027年1月1日 周五');
-      expect(groups.single.relativeLabel, '明天');
+      expect(groups.single.title(zh), '2027年1月1日 周五');
+      expect(groups.single.relativeLabel(zh), '明天');
     });
 
     test('延迟后的提醒时间会重新分组', () {

@@ -11,6 +11,9 @@ coverage/
 **/ios/Flutter/.last_build_id
 .dartServer/
 
+# l10n 诊断产物（由 l10n.yaml 的 untranslated-messages-file 生成）
+untranslated_messages.json
+
 # Flutter generated files
 app.*.symbols
 app.*.map.json

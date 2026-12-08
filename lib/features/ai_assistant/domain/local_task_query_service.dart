@@ -37,8 +37,10 @@ class LocalTaskQueryService {
   Future<Map<String, dynamic>> currentDateTime() async {
     final now = DateTime.now();
     return <String, dynamic>{
-      'now': DateTimeUtils.formatDateTime(now),
-      'date': DateTimeUtils.formatDate(now),
+      // 结构化字段使用稳定格式（yyyy-MM-dd / ISO）：
+      // 这些值会被 AI 回传并重新解析，不能跟随界面语言变化。
+      'now': DateTimeUtils.formatIsoLocal(now),
+      'date': DateTimeUtils.dateKey(now),
       'time': DateTimeUtils.formatTime(now),
       'weekday': DateTimeUtils.weekdayLabel(now.weekday),
       'timezone': _timezoneService.name,
@@ -122,8 +124,8 @@ class LocalTaskQueryService {
 
     return <String, dynamic>{
       'range': <String, dynamic>{
-        'start': start == null ? null : DateTimeUtils.formatDate(from!),
-        'end': end == null ? null : DateTimeUtils.formatDate(to!),
+        'start': start == null ? null : DateTimeUtils.dateKey(from!),
+        'end': end == null ? null : DateTimeUtils.dateKey(to!),
       },
       'total_instances': counts.values.fold<int>(
         0,
@@ -187,7 +189,7 @@ class LocalTaskQueryService {
         planned.add(<String, dynamic>{
           'task_id': definition.id,
           'title': definition.title,
-          'planned_at': DateTimeUtils.formatDateTime(occurrence),
+          'planned_at': DateTimeUtils.formatIsoLocal(occurrence),
           'repeat_type': definition.repeatType.wire,
           'repeat_label': definition.repeatLabel,
           'planned_only': true,
@@ -201,8 +203,8 @@ class LocalTaskQueryService {
     );
     return <String, dynamic>{
       'range': <String, dynamic>{
-        'start': DateTimeUtils.formatDate(from),
-        'end': DateTimeUtils.formatDate(to),
+        'start': DateTimeUtils.dateKey(from),
+        'end': DateTimeUtils.dateKey(to),
       },
       'planned_tasks': planned,
       'note': 'planned_only 为按重复规则推算、尚未生成执行记录的计划任务',

@@ -1,12 +1,16 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zodiac/app/router/app_tab.dart';
 import 'package:zodiac/app/router/route_path.dart';
 import 'package:zodiac/core/constants/app_constants.dart';
-import 'package:zodiac/core/constants/app_strings.dart';
 import 'package:zodiac/core/registry/feature_registry.dart';
+import 'package:zodiac/l10n/generated/app_localizations.dart';
 
-/// V3.3.0：底部 Tab 顺序、默认启动页、工具路由可达性与品牌文案。
+/// V3.3.0 建立导航/路由约束，V3.4.0 起文案改为按语言解析。
 void main() {
+  final AppLocalizations zh = lookupAppLocalizations(const Locale('zh'));
+  final AppLocalizations en = lookupAppLocalizations(const Locale('en'));
+
   group('底部导航', () {
     test('Tab 顺序为待办、工作、知识库', () {
       expect(AppTabId.values.map((tab) => tab.id).toList(), <String>[
@@ -14,14 +18,16 @@ void main() {
         'workspace',
         'knowledge',
       ]);
-      expect(AppTabId.values.map((tab) => tab.label).toList(), <String>[
-        AppStrings.tabTodo,
-        AppStrings.tabWorkspace,
-        AppStrings.tabKnowledge,
+      expect(AppTabId.values.map((tab) => tab.labelOf(zh)).toList(), <String>[
+        '待办',
+        '工作',
+        '知识库',
       ]);
-      expect(AppStrings.tabTodo, '待办');
-      expect(AppStrings.tabWorkspace, '工作');
-      expect(AppStrings.tabKnowledge, '知识库');
+      expect(AppTabId.values.map((tab) => tab.labelOf(en)).toList(), <String>[
+        'Tasks',
+        'Workspace',
+        'Knowledge',
+      ]);
     });
 
     test('默认启动进入待办', () {
@@ -62,7 +68,7 @@ void main() {
         expect(
           descriptor.name.trim(),
           isNotEmpty,
-          reason: '${descriptor.moduleId} 缺少显示名称',
+          reason: '${descriptor.moduleId} 缺少兜底显示名称',
         );
         expect(
           descriptor.iconKey.trim(),
@@ -93,16 +99,17 @@ void main() {
   group('品牌', () {
     test('应用名称、英文名与标语统一为工具匣', () {
       expect(AppConstants.appName, '工具匣');
-      expect(AppStrings.appName, '工具匣');
       expect(AppConstants.appEnglishName, 'ToolBox');
-      expect(AppStrings.appEnglishName, 'ToolBox');
       expect(AppConstants.appSlogan, '工作有序，生活有方。');
-      expect(AppStrings.appSlogan, '工作有序，生活有方。');
+      // 用户可见名称来自 ARB，中文与英文各一份。
+      expect(zh.appName, '工具匣');
+      expect(en.appName, 'ToolBox');
+      expect(zh.appSlogan, '工作有序，生活有方。');
     });
 
     test('版本号与数据库版本匹配当前发布，且与品牌改名解耦', () {
-      expect(AppConstants.appVersion, '3.3.3');
-      expect(AppConstants.appVersionName, contains('V3.3.3'));
+      expect(AppConstants.appVersion, '3.4.0');
+      expect(AppConstants.appVersionName, contains('V3.4.0'));
       expect(AppConstants.databaseVersion, 7);
       // 品牌更名不得改变数据库文件名，否则旧用户会被识别为全新安装。
       expect(AppConstants.databaseName, 'zodiac_ops.db');
@@ -111,14 +118,14 @@ void main() {
     test('用户可见文案不再残留旧应用名', () {
       const legacyNames = <String>['运维任务', '运维工作台', '运维知识库'];
       final strings = <String>[
-        AppStrings.appName,
-        AppStrings.appSlogan,
-        AppStrings.appDescription,
-        AppStrings.tabWorkspace,
-        AppStrings.tabTodo,
-        AppStrings.tabKnowledge,
-        AppStrings.workspaceTitle,
-        AppStrings.knowledgeTitle,
+        zh.appName,
+        zh.appSlogan,
+        zh.appDescription,
+        zh.navWorkspace,
+        zh.navTasks,
+        zh.navKnowledge,
+        zh.workspaceTitle,
+        zh.navKnowledge,
       ];
       for (final text in strings) {
         for (final legacy in legacyNames) {

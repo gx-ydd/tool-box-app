@@ -1,4 +1,5 @@
 import '../../../../core/utils/date_time_utils.dart';
+import '../../../../l10n/generated/app_localizations.dart';
 import '../../data/models/task_instance.dart';
 
 /// 按自然日聚合的任务分组。
@@ -38,24 +39,23 @@ class TaskDateGroup {
       .where((task) => task.isOpen && task.reminderAt.isBefore(now))
       .length;
 
-  /// 标题：`12月1日 星期二`，跨年时显示年份。
-  String get title {
-    final buffer = StringBuffer();
-    if (day.year != now.year) buffer.write('${day.year}年');
-    buffer
-      ..write(day.month)
-      ..write('月')
-      ..write(day.day)
-      ..write('日 ')
-      ..write(DateTimeUtils.weekdayLabel(day.weekday));
-    return buffer.toString();
+  /// 标题：`2026年12月1日 星期二` / `Dec 1, 2026 Tuesday`，跨年时显示年份。
+  ///
+  /// 显式接收 [AppLocalizations]：语言切换时由外层 Widget 重建驱动，
+  /// 不依赖全局状态，避免「语言已切换但标题还是旧语言」。
+  String title(AppLocalizations l10n) {
+    // 同年内省略年份，跨年时带上年份，避免多年任务混淆。
+    final date = day.year == now.year
+        ? DateTimeUtils.formatMonthDay(day, l10n: l10n)
+        : DateTimeUtils.formatDate(day, l10n: l10n);
+    return '$date ${DateTimeUtils.weekdayLabel(day.weekday, l10n: l10n)}';
   }
 
   /// 相对日期标签：昨天 / 今天 / 明天，其余为 `null`。
-  String? get relativeLabel {
-    if (isToday) return '今天';
-    if (isYesterday) return '昨天';
-    if (isTomorrow) return '明天';
+  String? relativeLabel(AppLocalizations l10n) {
+    if (isToday) return l10n.relativeToday;
+    if (isYesterday) return l10n.relativeYesterday;
+    if (isTomorrow) return l10n.relativeTomorrow;
     return null;
   }
 

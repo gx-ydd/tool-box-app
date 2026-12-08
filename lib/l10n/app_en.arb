@@ -1,0 +1,459 @@
+{
+  "@@locale": "en",
+  "appName": "ToolBox",
+  "appSlogan": "Order in work, method in life.",
+  "appDescription": "ToolBox is a local-first personal utility suite that brings task management, a knowledge base, IT asset tracking, security verification and developer/network tools together in one app.",
+  "appVersionName": "V3.4.0 Application identity and internationalization",
+  "commonOk": "OK",
+  "commonCancel": "Cancel",
+  "commonSave": "Save",
+  "commonDelete": "Delete",
+  "commonEdit": "Edit",
+  "commonRetry": "Retry",
+  "commonReset": "Reset",
+  "commonClose": "Close",
+  "commonDone": "Done",
+  "commonMore": "More",
+  "commonDetail": "View details",
+  "commonConfirm": "Confirm",
+  "commonCopy": "Copy",
+  "commonCopied": "Copied to clipboard",
+  "commonSearch": "Search",
+  "commonBack": "Back",
+  "commonAdd": "Add",
+  "commonRemove": "Remove",
+  "commonLoading": "Loading…",
+  "commonLoadFailed": "Failed to load, please try again later",
+  "commonOperationFailed": "Operation failed, please try again later",
+  "commonRetryLater": "Please try again later",
+  "commonNoMoreData": "No more items",
+  "commonLoadMoreFailed": "Failed to load more, pull down to refresh",
+  "commonPullToRefresh": "Pull down to refresh",
+  "commonProcessing": "Processing…",
+  "commonUnknown": "Unknown",
+  "commonNotSet": "Not set",
+  "commonNone": "None",
+  "commonEnabled": "Enabled",
+  "commonDisabled": "Disabled",
+  "commonGranted": "Granted",
+  "commonNotGranted": "Not granted",
+  "commonApply": "Request",
+  "commonGoToSettings": "Go to settings",
+  "commonRecords": "{count, plural, =0{No records} =1{1 record} other{{count} records}}",
+  "@commonRecords": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "commonItems": "{count, plural, =0{No items} =1{1 item} other{{count} items}}",
+  "@commonItems": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "commonDays": "{count, plural, =0{0 days} =1{1 day} other{{count} days}}",
+  "@commonDays": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "commonItemCount": "{count, plural, =0{0 items} =1{1 item} other{{count} items}}",
+  "@commonItemCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "navTasks": "Tasks",
+  "navWorkspace": "Workspace",
+  "navKnowledge": "Knowledge",
+  "tabAllTasks": "All tasks",
+  "tabAssistant": "AI Assistant",
+  "errorNetworkTimeout": "Network request timed out",
+  "errorPermissionDenied": "Permission not granted",
+  "errorDataNotFound": "Record not found",
+  "errorInvalidInput": "Invalid input",
+  "errorBackupFailed": "Backup failed",
+  "errorRestoreFailed": "Restore failed",
+  "errorAuthenticationFailed": "Authentication failed",
+  "errorUnknown": "Something went wrong",
+  "errorBootstrapFailed": "Failed to initialize the app",
+  "settingsTitle": "Settings",
+  "settingsAppearance": "Appearance",
+  "settingsThemeMode": "Theme",
+  "settingsThemeSystem": "System",
+  "settingsThemeLight": "Light",
+  "settingsThemeDark": "Dark",
+  "settingsNotifications": "Notifications and permissions",
+  "settingsNotificationPermission": "Notification permission",
+  "settingsNotificationChecking": "Checking…",
+  "settingsNotificationUnsupported": "Local notifications are not supported on this platform",
+  "settingsNotificationGrantedTip": "Notification permission granted",
+  "settingsNotificationDeniedTip": "Notification permission not granted, please enable it in system settings",
+  "settingsNotificationHealth": "Reminder health check",
+  "settingsNotificationHealthSubtitle": "Permissions, exact alarms, scheduled count and anomalies",
+  "settingsExactAlarm": "Exact alarms",
+  "settingsExactAlarmAllowed": "Exact reminders allowed",
+  "settingsExactAlarmDenied": "Exact alarm permission is off, reminders may be delayed",
+  "settingsTaskCategories": "Task categories",
+  "settingsTaskCategoriesSubtitle": "Manage categories, icons and default reminder policies",
+  "settingsAssets": "IT assets",
+  "settingsAssetsSubtitle": "Scan assets, track expiry dates and renewal reminders",
+  "settingsAiService": "AI service",
+  "settingsSecurityBackup": "Security and backup",
+  "settingsMfa": "Virtual MFA authenticator",
+  "settingsMfaSubtitle": "Standard TOTP codes, secrets kept in system secure storage",
+  "settingsMfaBackup": "Authenticator encrypted backup",
+  "settingsMfaBackupSubtitle": "Separate encrypted file, not included in regular backups",
+  "settingsDataBackup": "Data backup and restore",
+  "settingsDataBackupSubtitle": "Tasks, assets, knowledge base, chats and tool preferences",
+  "settingsWorkspaceKnowledge": "Workspace and knowledge base",
+  "settingsWorkspaceOverview": "Show operations overview",
+  "settingsWorkspaceOverviewSubtitle": "Today's tasks, overdue items and asset expiry",
+  "settingsWorkspaceFavorites": "Show frequently used tools",
+  "settingsWorkspaceRecent": "Show recently used",
+  "settingsAiFloating": "Enable global AI floating entry",
+  "settingsAiFloatingSubtitle": "Hidden automatically on sensitive pages",
+  "settingsKnowledgeVersionRetention": "Knowledge versions kept",
+  "settingsKnowledgeVersionRetentionSubtitle": "Keep the {count} most recent published versions",
+  "@settingsKnowledgeVersionRetentionSubtitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsKnowledgeFullTextSearch": "Knowledge full-text search",
+  "settingsDataStats": "Data statistics",
+  "settingsStatTotalTasks": "Total records",
+  "settingsStatActiveTasks": "Active tasks",
+  "settingsStatPendingToday": "Pending today",
+  "settingsStorage": "Storage",
+  "settingsAbout": "About",
+  "settingsAppIntro": "About the app",
+  "settingsVersion": "Version",
+  "settingsDataStorage": "Data storage",
+  "settingsDataStorageSubtitle": "Tasks and chats are stored in local SQLite; the API key is kept in system secure storage",
+  "settingsLanguage": "Language",
+  "settingsLanguageSystem": "System default",
+  "settingsLanguageSubtitle": "Interface language of the app",
+  "settingsLanguageChanged": "Language updated",
+  "languageEnglish": "English",
+  "languageChineseSimplified": "简体中文",
+  "errorBootstrapMessage": "Please restart the app and try again. If the problem persists, check the device storage space.",
+  "workspaceTitle": "Workspace",
+  "workspaceOverviewFailed": "Failed to load the overview. Please try again later.",
+  "workspaceToolsFailed": "Failed to load tool shortcuts. Please try again later.",
+  "workspaceMyTools": "My tools",
+  "workspaceEditTools": "Edit tools",
+  "workspaceEditHint": "Drag to reorder; tap the “−” badge to remove a shortcut.",
+  "workspaceNoToolsTitle": "No tools added yet",
+  "workspaceNoToolsMessage": "Tap “More tools” below to add the tools you use most.",
+  "workspaceMoreTools": "More tools",
+  "workspaceRestoreDefault": "Restore default layout",
+  "workspaceRestoreDefaultConfirm": "This clears your custom order and restores the default shortcuts. Tool data itself is not affected.",
+  "workspaceTooManyHint": "You have many shortcuts. Remove the ones you rarely use to keep this page compact.",
+  "workspaceToolAddedTip": "Added to Workspace",
+  "workspaceToolRemovedTip": "Removed from Workspace. Your data is unaffected.",
+  "workspaceAssets": "IT assets",
+  "workspaceExpiringSoon": "Expiring in 30 days",
+  "workspaceOverdue": "Overdue",
+  "workspaceAddedCount": "{count} added",
+  "@workspaceAddedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "featuresTitle": "Features",
+  "moreToolsTitle": "More tools",
+  "moreToolsSearchHint": "Search tools by name, description or keyword",
+  "moreToolsAddedCount": "{count} added",
+  "@moreToolsAddedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "moreToolsLoading": "Loading tools…",
+  "moreToolsEmptyTitle": "No tools available",
+  "moreToolsEmptyMessage": "Please make sure the app is fully installed, then try again",
+  "moreToolsNoMatchTitle": "No matching tools",
+  "moreToolsNoMatchMessage": "Try keywords such as “certificate”, “backup” or “JSON”",
+  "toolAdd": "Add",
+  "toolRemove": "Remove",
+  "toolAdded": "Added",
+  "featureGroupOperations": "Operations",
+  "featureGroupSecurity": "Security",
+  "featureGroupNetwork": "Network",
+  "featureGroupDevelopment": "Development",
+  "featurePendingTasksName": "Pending tasks",
+  "featurePendingTasksDesc": "All unprocessed tasks",
+  "featureAllTasksName": "All tasks",
+  "featureAllTasksDesc": "History, search and filters",
+  "featureNewTaskName": "New task",
+  "featureNewTaskDesc": "Create one-off or recurring tasks",
+  "featureCalendarName": "Task calendar",
+  "featureCalendarDesc": "Browse daily tasks by month",
+  "featureAssetListName": "IT assets",
+  "featureAssetListDesc": "Asset inventory and expiry dates",
+  "featureAssetOcrName": "Smart scan",
+  "featureAssetOcrDesc": "Recognize text on device and structure it",
+  "featureAssetImportName": "Capture assets",
+  "featureAssetImportDesc": "Photograph cloud resources and import in bulk",
+  "featureTaskCategoriesName": "Task categories",
+  "featureTaskCategoriesDesc": "Manage categories and default reminders",
+  "featureNotificationHealthName": "Reminder health check",
+  "featureNotificationHealthDesc": "Permissions, exact alarms and schedule calibration",
+  "featureBusinessBackupName": "Backup and restore",
+  "featureBusinessBackupDesc": "Local encrypted backup with merge restore",
+  "featureMfaName": "Virtual MFA",
+  "featureMfaDesc": "Standard TOTP codes",
+  "featurePasswordGeneratorName": "Password generator",
+  "featurePasswordGeneratorDesc": "Cryptographically secure random passwords",
+  "featureHashName": "Hash calculator",
+  "featureHashDesc": "MD5 / SHA1 / SHA256 / SHA512",
+  "featureQrName": "QR code tools",
+  "featureQrDesc": "Generate and scan QR codes on device",
+  "featureSslName": "SSL certificate check",
+  "featureSslDesc": "Expiry, domain match and trust chain",
+  "featureDnsName": "DNS lookup",
+  "featureDnsDesc": "A / AAAA / CNAME / MX / TXT / NS",
+  "featureTcpName": "TCP port check",
+  "featureTcpDesc": "Reachability of a host and port",
+  "featureHttpName": "HTTP status check",
+  "featureHttpDesc": "Status code, response time and headers",
+  "featureSubnetName": "IP subnet calculator",
+  "featureSubnetDesc": "IPv4 / CIDR ranges and usable hosts",
+  "featureJsonName": "JSON formatter",
+  "featureJsonDesc": "Format, minify and validate",
+  "featureBase64Name": "Base64 codec",
+  "featureBase64Desc": "Standard Base64 and Base64URL",
+  "featureUrlName": "URL codec",
+  "featureUrlDesc": "Whole URL and component modes",
+  "featureUuidName": "UUID generator",
+  "featureUuidDesc": "UUID v4, batch supported",
+  "featureTimestampName": "Timestamp converter",
+  "featureTimestampDesc": "Seconds or milliseconds, local and UTC",
+  "featureCronName": "Cron parser",
+  "featureCronDesc": "Five-field expressions and next run time",
+  "featureJwtName": "JWT decoder",
+  "featureJwtDesc": "Decode header and payload",
+  "featureRegexName": "Regex tester",
+  "featureRegexDesc": "Matches, capture groups and positions",
+  "categoryManageTitle": "Task category management",
+  "assetListTitle": "IT assets",
+  "aiSettingsTitle": "AI service configuration",
+  "aiNotConfigured": "AI service not configured",
+  "appAboutLine": "ToolBox · Order in work, method in life.",
+  "taskCategorySslCertificateName": "SSL Certificate Renewal",
+  "taskCategorySslCertificateDesc": "Issue, deploy and renew certificates",
+  "taskCategoryServerRenewalName": "Server Renewal",
+  "taskCategoryServerRenewalDesc": "Cloud hosts, bare metal and bandwidth renewals",
+  "taskCategoryDomainRenewalName": "Domain Renewal",
+  "taskCategoryDomainRenewalDesc": "Domain registration and renewal",
+  "taskCategoryCloudResourceRenewalName": "Cloud Resource Renewal",
+  "taskCategoryCloudResourceRenewalDesc": "Object storage, databases, CDN and other resources",
+  "taskCategorySoftwareLicenseRenewalName": "Software License Renewal",
+  "taskCategorySoftwareLicenseRenewalDesc": "Commercial software and subscription renewals",
+  "taskCategoryServerInspectionName": "Server Inspection",
+  "taskCategoryServerInspectionDesc": "Log in and check status and resource usage",
+  "taskCategoryDatabaseInspectionName": "Database Inspection",
+  "taskCategoryDatabaseInspectionDesc": "Connections, slow queries and replication status",
+  "taskCategoryDataBackupCheckName": "Backup Verification",
+  "taskCategoryDataBackupCheckDesc": "Confirm backup jobs succeeded and files are readable",
+  "taskCategoryDataRestoreDrillName": "Restore Drill",
+  "taskCategoryDataRestoreDrillDesc": "Verify restorability in an isolated environment",
+  "taskCategorySystemPatchName": "System Updates and Patching",
+  "taskCategorySystemPatchDesc": "Operating system and middleware security patches",
+  "taskCategorySecurityScanName": "Security Vulnerability Scan",
+  "taskCategorySecurityScanDesc": "Host, application and dependency vulnerability scanning",
+  "taskCategoryAccountPermissionAuditName": "Account and Permission Audit",
+  "taskCategoryAccountPermissionAuditDesc": "Account inventory and least-privilege review",
+  "taskCategoryCredentialRotationName": "Key and Credential Rotation",
+  "taskCategoryCredentialRotationDesc": "Rotate API keys, access keys and private keys",
+  "taskCategoryLogDiskCleanupName": "Log and Disk Cleanup",
+  "taskCategoryLogDiskCleanupDesc": "Archive logs, clear temp files and check disk usage",
+  "taskCategoryNetworkDeviceInspectionName": "Network and Device Inspection",
+  "taskCategoryNetworkDeviceInspectionDesc": "Switches, firewalls and link status",
+  "taskCategoryAppHealthCheckName": "Application Health Check",
+  "taskCategoryAppHealthCheckDesc": "Core APIs and dependency availability",
+  "taskCategoryPerformanceCapacityCheckName": "Performance and Capacity Review",
+  "taskCategoryPerformanceCapacityCheckDesc": "CPU, memory and storage trends",
+  "taskCategoryDisasterRecoveryDrillName": "Disaster Recovery Drill",
+  "taskCategoryDisasterRecoveryDrillDesc": "Failover drills and emergency plan validation",
+  "taskCategoryOtherName": "Other",
+  "taskCategoryOtherDesc": "Uncategorized operations tasks",
+  "weekdayMonday": "Monday",
+  "weekdayMondayShort": "Mon",
+  "weekdayTuesday": "Tuesday",
+  "weekdayTuesdayShort": "Tue",
+  "weekdayWednesday": "Wednesday",
+  "weekdayWednesdayShort": "Wed",
+  "weekdayThursday": "Thursday",
+  "weekdayThursdayShort": "Thu",
+  "weekdayFriday": "Friday",
+  "weekdayFridayShort": "Fri",
+  "weekdaySaturday": "Saturday",
+  "weekdaySaturdayShort": "Sat",
+  "weekdaySunday": "Sunday",
+  "weekdaySundayShort": "Sun",
+  "relativeToday": "Today",
+  "relativeYesterday": "Yesterday",
+  "relativeTomorrow": "Tomorrow",
+  "relativeJustNow": "just now",
+  "relativeOverdue": "Overdue {duration}",
+  "@relativeOverdue": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "relativeAfter": "in {duration}",
+  "@relativeAfter": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "durationLessThanMinute": "less than a minute",
+  "durationMinutes": "{count} min",
+  "@durationMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "durationHours": "{count} h",
+  "@durationHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "durationHoursMinutes": "{hours} h {minutes} min",
+  "@durationHoursMinutes": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      },
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "durationDays": "{count} d",
+  "@durationDays": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "durationDaysHours": "{days} d {hours} h",
+  "@durationDaysHours": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      },
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "commonRefresh": "Refresh",
+  "commonLoadMore": "Load more",
+  "commonExpandAll": "Expand all",
+  "commonCollapseAll": "Collapse all",
+  "commonCheck": "Check",
+  "pendingTasksTitle": "Pending tasks",
+  "pendingLoading": "Loading tasks…",
+  "pendingEmptyTitle": "No pending tasks",
+  "pendingEmptyMessage": "Tap the button in the bottom right corner to create your first task",
+  "taskAddTask": "New task",
+  "taskTodayPending": "Pending today",
+  "taskOverdue": "Overdue",
+  "taskAllOpen": "All pending",
+  "taskSchedule": "Schedule",
+  "taskItemCount": "{count} tasks",
+  "@taskItemCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "taskOverdueCount": "Overdue {count}",
+  "@taskOverdueCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notificationDenied": "Notifications are off, reminders may not arrive",
+  "notificationDeniedAction": "Turn on",
+  "notificationExactAction": "Allow exact alarms",
+  "taskMarkComplete": "Mark as completed",
+  "taskCompleteAndGenerate": "Complete and create next task",
+  "taskGenerateNext": "Create next task",
+  "taskExpiresAt": "Expires {date}",
+  "@taskExpiresAt": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "taskCompletedAt": "Completed {date}",
+  "@taskCompletedAt": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "taskHandleTitle": "Handle task",
+  "taskOnlyComplete": "Mark as completed only",
+  "taskOnlyCompleteSubtitle": "Ends this task without creating a new one",
+  "taskCompleteAndGenerateSubtitle": "Schedules the next reminder using the category policy",
+  "taskGeneratedNext": "Next task created, reminder at {time}.",
+  "@taskGeneratedNext": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "taskCancelMessage": "After cancelling, this task will no longer remind you and will not count as completed.",
+  "taskDeleteMessage": "Deleting cancels all pending reminders and stops future occurrences. Completed history is kept.",
+  "commonCancelDone": "Cancelled",
+  "taskDeleteConfirmTitle": "Delete task",
+  "taskCancelConfirmTitle": "Cancel this task",
+  "taskStopRepeatConfirmTitle": "Stop repeating",
+  "snoozeTitle": "Snooze",
+  "taskCancelThis": "Cancel this task",
+  "taskStopRepeat": "Stop repeating",
+  "snoozedMessage": "Snoozed",
+  "taskCancelled": "Task cancelled",
+  "taskDeleted": "Task deleted",
+  "repeatStopped": "Repeating stopped",
+  "stopRepeat": "Stop repeating",
+  "stopRepeatConfirm": "New occurrences will no longer be created. Existing pending tasks can still be handled.",
+  "snoozeDescription": "Snoozing only affects this reminder; the repeat rule stays unchanged.",
+  "commonSnooze": "Snooze",
+  "taskCompleted": "Marked as completed"
+}

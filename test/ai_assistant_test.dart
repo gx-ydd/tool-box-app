@@ -13,8 +13,12 @@ import 'package:zodiac/features/tasks/data/models/task_definition.dart';
 import 'package:zodiac/features/tasks/data/models/task_instance.dart';
 import 'package:zodiac/features/tasks/domain/services/recurrence_service.dart';
 import 'helpers/test_env.dart';
+import 'package:flutter/widgets.dart';
+import 'package:zodiac/core/localization/app_l10n.dart';
 
 void main() {
+  // 断言针对中文文案：显式固定生效语言（默认回退英文）。
+  setUp(() => AppL10n.debugLocale = const Locale('zh'));
   late TestEnv env;
   late LocalTaskQueryService queryService;
   late AiToolRegistry registry;
@@ -267,8 +271,8 @@ void main() {
       final seeded = definition.copyWith(initialReminderAt: nextWeek.toUtc());
       await env.taskDao.update(seeded);
 
-      final start = DateTimeUtils.formatDate(now.add(const Duration(days: 1)));
-      final end = DateTimeUtils.formatDate(now.add(const Duration(days: 30)));
+      final start = DateTimeUtils.dateKey(now.add(const Duration(days: 1)));
+      final end = DateTimeUtils.dateKey(now.add(const Duration(days: 30)));
       final result = await queryService.plannedOccurrences(
         start: start,
         end: end,
@@ -363,7 +367,7 @@ void main() {
         reminderAt: now.add(const Duration(days: 1)),
       );
 
-      final date = DateTimeUtils.formatDate(now.add(const Duration(days: 1)));
+      final date = DateTimeUtils.dateKey(now.add(const Duration(days: 1)));
       final decoded = await call(
         AiToolRegistry.getTasksByDate,
         <String, dynamic>{'date': date},

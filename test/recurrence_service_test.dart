@@ -4,8 +4,12 @@ import 'package:timezone/timezone.dart' as tz;
 import 'package:zodiac/features/tasks/data/models/repeat_type.dart';
 import 'package:zodiac/features/tasks/data/models/task_definition.dart';
 import 'package:zodiac/features/tasks/domain/services/recurrence_service.dart';
+import 'package:flutter/widgets.dart';
+import 'package:zodiac/core/localization/app_l10n.dart';
 
 void main() {
+  // 断言针对中文文案：显式固定生效语言（默认回退英文）。
+  setUp(() => AppL10n.debugLocale = const Locale('zh'));
   const service = RecurrenceService();
   const zone = 'Asia/Shanghai';
 
