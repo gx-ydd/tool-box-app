@@ -11,7 +11,7 @@
 
 ## 2. 当前版本
 
-- 应用版本：`3.3.2`（`AppConstants.appVersion`，名称「架构重构与代码质量优化」）
+- 应用版本：`3.3.3`（`AppConstants.appVersion`，名称「验证器解锁与后台锁定修复」）
 - 数据库 schema：`7`（`AppConstants.databaseVersion`）
 - 两者独立管理：改代码不等于改 schema，改 schema 必须走迁移流程。
 

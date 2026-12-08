@@ -16,7 +16,7 @@ class AppConstants {
       '工具匣是一款本地优先的个人智能工具集合，集待办管理、知识库、IT 资产、'
       '安全验证、开发运维及实用工具于一体。';
 
-  static const String appVersion = '3.3.2';
+  static const String appVersion = '3.3.3';
 
   /// 本地数据库文件名。
   ///
@@ -83,7 +83,7 @@ class AppConstants {
   // ------------------------------------------------------------ V3.2.0
 
   /// 应用版本名称，用于「关于」与备份文件头。
-  static const String appVersionName = 'V3.3.2 架构重构与代码质量优化';
+  static const String appVersionName = 'V3.3.3 验证器解锁与后台锁定修复';
 
   /// 知识分类最大层级（UI 与业务层共同限制）。
   static const int maxKnowledgeCategoryDepth = 5;

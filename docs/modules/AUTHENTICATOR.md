@@ -31,7 +31,10 @@
 - 验证码刷新使用**单个共享 Timer**（`MfaListPage`），不为每个账号建定时器；
 - 页面退出/锁定立即停止计算；
 - 进入页面必须通过 `MfaLockService.unlock`（本机认证）；
-- 后台切换由 `MainShellPage` 监听并 `lock()`。
+- 后台切换由 `MainShellPage` 监听并调用 `lockForBackground()`：
+  未在验证时立即锁定；**验证进行中只记录事件、不递增代际**
+  （系统生物识别弹窗会让窗口短暂失焦，Flutter 报 `inactive`），
+  验证成功后正常建立会话，失败/取消时才按「进入后台」提示锁定。
 
 ## 页面（全部 `SensitiveArea`）
 

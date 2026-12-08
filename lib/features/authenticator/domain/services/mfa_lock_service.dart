@@ -44,6 +44,7 @@ class MfaLockState {
 ///
 /// 安全约定（V3.3.1 加固）：
 /// - 解锁状态只保存在内存，App 进入后台/重启立即失效；
+///   生命周期事件走 [lockForBackground]，本机验证弹窗引起的短暂失焦不会中断验证；
 /// - 「是否已解锁」由本服务统一判定，UI 状态不能作为密钥访问依据；
 /// - 空闲超时由**主动定时器**触发锁定，不依赖用户再次进入页面；
 /// - 每次锁定都会递增 [sessionGeneration]，使所有进行中的异步验证、
@@ -73,6 +74,17 @@ class MfaLockService {
   int _idleSeconds;
   Timer? _idleTimer;
   bool _disposed = false;
+
+  /// 本次验证进行中是否收到过「App 失焦/进入后台」事件。
+  ///
+  /// 系统生物识别弹窗是独立窗口，弹出时宿主 Activity 会短暂失去焦点，
+  /// Flutter 因此回调 `inactive`（部分 ROM 还会短暂 `paused`）。
+  /// 这个失焦并非用户真的把 App 切走，若按后台锁定处理，
+  /// 用户刚验完指纹就会被判定「应用进入后台，验证器已锁定」，
+  /// 且成功结果会因会话代际变化被丢弃。
+  /// 因此验证进行中只做记录、不递增代际，验证结束再按结果处理：
+  /// 成功说明用户就在设备旁（建立会话），失败/取消本就保持锁定。
+  bool _backgroundedDuringAuth = false;
 
   /// 会话代际：每次开始验证或锁定都会变化。
   ///
@@ -142,12 +154,28 @@ class MfaLockService {
     _setState(state.value.copyWith(unlockedAt: () => _clock()));
   }
 
-  /// 主动锁定：App 进入后台、用户点击锁定、空闲超时、会话失效。
+  /// 主动锁定：页面退出、用户点击锁定、空闲超时、会话失效。
   void lock({String? message}) {
     // 无论当前是否已解锁都递增代际，确保进行中的异步验证作废。
     _sessionGeneration++;
+    _backgroundedDuringAuth = false;
     _cancelIdleTimer();
     state.value = MfaLockState(message: message);
+  }
+
+  /// 由 App 生命周期（失焦/进入后台）触发的锁定。
+  ///
+  /// 与 [lock] 的唯一区别：**本机身份验证进行中不中断验证**。
+  /// 系统生物识别弹窗会让宿主 Activity 失去焦点（Flutter 报 `inactive`），
+  /// 直接 [lock] 会让用户刚验完指纹就被判定为进入后台并作废成功结果。
+  /// 验证中只记录事件，验证失败/取消时用 [message] 作为锁定原因。
+  void lockForBackground({String message = '应用进入后台，验证器已锁定'}) {
+    if (_disposed) return;
+    if (state.value.authenticating) {
+      _backgroundedDuringAuth = true;
+      return;
+    }
+    lock(message: message);
   }
 
   /// 强制重新验证：先锁定再发起一次新的身份验证。
@@ -169,6 +197,7 @@ class MfaLockService {
     }
 
     final attempt = ++_sessionGeneration;
+    _backgroundedDuringAuth = false;
     _setState(state.value.copyWith(authenticating: true, message: () => null));
 
     final availability = await _authenticator.availability();
@@ -207,16 +236,26 @@ class MfaLockService {
     final result = await _authenticator.authenticate(reason: reason);
     if (!_isAttemptCurrent(attempt)) {
       // 关键修复：验证期间被锁定或切到后台，不得用旧结果重新建立会话。
+      _backgroundedDuringAuth = false;
       return const LocalAuthResult(
         LocalAuthOutcome.cancelled,
         message: '验证期间已锁定，请重新验证',
       );
     }
+    // 验证期间由系统弹窗引起的失焦不算「真的进入后台」：
+    // 成功即建立会话（用户刚刚在本机完成认证），失败/取消才按其原因提示。
+    final interruptedByBackground = _backgroundedDuringAuth;
+    _backgroundedDuringAuth = false;
     if (result.isSuccess) {
       _setState(MfaLockState(unlocked: true, unlockedAt: _clock()));
     } else {
       _setState(
-        MfaLockState(unlocked: false, message: result.message ?? '身份验证未通过'),
+        MfaLockState(
+          unlocked: false,
+          message: interruptedByBackground && result.message == null
+              ? '应用进入后台，验证器已锁定，请重新验证'
+              : result.message ?? '身份验证未通过',
+        ),
       );
     }
     return result;
@@ -272,6 +311,7 @@ class MfaLockService {
 
   void _lockForIdle() {
     _sessionGeneration++;
+    _backgroundedDuringAuth = false;
     _cancelIdleTimer();
     state.value = const MfaLockState(message: '长时间未操作，验证器已自动锁定');
   }

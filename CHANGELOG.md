@@ -1,5 +1,36 @@
 # 变更记录
 
+## [3.3.3] - 2026-12-08
+
+版本名称：验证器解锁与后台锁定修复。不改数据库结构（schema 仍为 `7`），
+不改包名/签名/渠道 ID。
+
+### 修复
+
+- **进入验证器后指纹验证成功却提示「应用进入后台，验证器已锁定」**：
+  系统生物识别弹窗是独立窗口，弹出时宿主 Activity 短暂失焦，Flutter 会回调
+  `inactive`（部分 ROM 还会短暂 `paused`）。`MainShellPage` 把所有非前台状态
+  当作「进入后台」直接 `MfaLockService.lock()`，导致：
+  ① 用户在系统弹窗里完成指纹后仍被判定为「已进入后台」；
+  ② `lock()` 递增 `sessionGeneration`，本次验证的成功结果被判定为过期并丢弃。
+- 新增 `MfaLockService.lockForBackground()`：验证进行中只记录事件、不递增代际；
+  验证成功后正常建立会话（用户刚刚在本机完成认证），验证失败/取消时才按
+  「应用进入后台」给出锁定原因。`lock()` 语义不变——页面退出、手动锁定、
+  空闲超时、会话失效仍立即作废进行中的验证。
+- `MainShellPage` 生命周期回调改走 `lockForBackground()`。
+
+### 测试
+
+- `test/mfa_lock_guard_test.dart` 新增「系统验证弹窗引起的失焦」4 个用例
+  （验证中失焦不中断、取消后提示、非验证态立即锁定、`lock()` 语义不回退），
+  并增加源码守卫：主框架生命周期回调不得直接 `lock()`。
+- 全量 `flutter test`：561 例通过。
+
+### 文档
+
+- 同步 `AGENTS.md`、`docs/BUSINESS_RULES.md`、`docs/modules/AUTHENTICATOR.md`、
+  `lib/features/authenticator/AGENTS.md`、`README.md`。
+
 ## [3.3.2] - 2026-12-07
 
 版本名称：架构重构与代码质量优化。

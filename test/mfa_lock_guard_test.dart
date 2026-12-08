@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zodiac/core/exceptions/app_exception.dart';
@@ -26,6 +27,9 @@ class _ControllableAuthenticator implements LocalAuthenticator {
   bool succeeds = true;
   int calls = 0;
 
+  /// 非空时优先作为返回结果，用于模拟「用户在弹窗里点取消」。
+  LocalAuthOutcome? outcome;
+
   /// 非空时，`authenticate` 会等待该 Completer，用于模拟验证进行中。
   Completer<void>? pending;
 
@@ -38,9 +42,12 @@ class _ControllableAuthenticator implements LocalAuthenticator {
     calls++;
     final gate = pending;
     if (gate != null) await gate.future;
+    final resolved =
+        outcome ??
+        (succeeds ? LocalAuthOutcome.success : LocalAuthOutcome.failed);
     return LocalAuthResult(
-      succeeds ? LocalAuthOutcome.success : LocalAuthOutcome.failed,
-      message: succeeds ? null : '身份验证未通过',
+      resolved,
+      message: resolved == LocalAuthOutcome.failed ? '身份验证未通过' : null,
     );
   }
 }
@@ -311,6 +318,91 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(lockService.sessionGeneration, greaterThan(generationBefore));
       expect(lockService.hasFreshAuthentication, isTrue);
+    });
+  });
+
+  group('系统验证弹窗引起的失焦（后台锁定回归）', () {
+    test('验证进行中收到后台事件不中断验证，成功后正常解锁', () async {
+      final gate = Completer<void>();
+      authenticator.pending = gate;
+      final future = lockService.unlock();
+      await Future<void>.delayed(Duration.zero);
+      expect(lockService.state.value.authenticating, isTrue);
+
+      // 生物识别弹窗弹出 → 宿主窗口失焦 → Flutter 回调 inactive
+      // → MainShellPage 走 lockForBackground。
+      lockService.lockForBackground();
+      expect(
+        lockService.state.value.authenticating,
+        isTrue,
+        reason: '系统弹窗引起的失焦不得中断进行中的验证',
+      );
+      expect(lockService.state.value.message, isNull);
+
+      authenticator.pending = null;
+      gate.complete();
+      final result = await future;
+
+      expect(result.isSuccess, isTrue);
+      expect(lockService.isUnlocked, isTrue);
+      expect(lockService.state.value.message, isNull);
+      expect(lockService.hasIdleTimer, isTrue, reason: '解锁后必须重新排程空闲锁定');
+    });
+
+    test('验证中失焦后用户取消：提示进入后台导致锁定', () async {
+      authenticator.outcome = LocalAuthOutcome.cancelled;
+      final gate = Completer<void>();
+      authenticator.pending = gate;
+      final future = lockService.unlock();
+      await Future<void>.delayed(Duration.zero);
+
+      lockService.lockForBackground();
+      authenticator.pending = null;
+      gate.complete();
+      final result = await future;
+
+      expect(result.isSuccess, isFalse);
+      expect(lockService.isUnlocked, isFalse);
+      expect(lockService.state.value.message, contains('进入后台'));
+    });
+
+    test('未在验证时的后台事件立即锁定', () async {
+      await unlock();
+
+      lockService.lockForBackground();
+      expect(lockService.isUnlocked, isFalse);
+      expect(lockService.hasIdleTimer, isFalse);
+      expect(lockService.state.value.message, '应用进入后台，验证器已锁定');
+    });
+
+    test('真正的 lock() 仍会作废进行中的验证', () async {
+      final gate = Completer<void>();
+      authenticator.pending = gate;
+      final future = lockService.unlock();
+      await Future<void>.delayed(Duration.zero);
+
+      // 页面退出、手动锁定、空闲超时都必须走 lock()，语义不能退化成延后处理。
+      lockService.lock(message: '页面已退出');
+      authenticator.pending = null;
+      gate.complete();
+      final result = await future;
+
+      expect(result.isSuccess, isFalse);
+      expect(lockService.isUnlocked, isFalse);
+      expect(lockService.state.value.message, '页面已退出');
+    });
+
+    test('主框架的生命周期锁定必须走 lockForBackground', () {
+      // 若回退成 lock()，用户验完指纹又会被判「进入后台已锁定」。
+      final source = File(
+        'lib/app/presentation/main_shell_page.dart',
+      ).readAsStringSync();
+      expect(source.contains('lockForBackground'), isTrue);
+      expect(
+        source.contains('mfaLockServiceProvider).lock('),
+        isFalse,
+        reason: '生命周期回调不得直接 lock',
+      );
     });
   });
 }

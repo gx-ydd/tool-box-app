@@ -37,13 +37,15 @@ class _MainShellPageState extends ConsumerState<MainShellPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // App 进入后台立即锁定验证器（内存会话失效），不保留任何密钥访问能力。
+    // App 失去焦点/进入后台立即锁定验证器（内存会话失效），不保留密钥访问能力。
+    // 走 lockForBackground 而非 lock：系统身份验证弹窗会让窗口短暂失焦，
+    // 直接作废会话会让用户「刚验完指纹就被判定为进入后台并重新锁定」。
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
       final settings = ref.read(appSettingsServiceProvider);
       if (settings.mfaLockOnBackground) {
-        ref.read(mfaLockServiceProvider).lock(message: '应用进入后台，验证器已锁定');
+        ref.read(mfaLockServiceProvider).lockForBackground();
       }
     }
   }

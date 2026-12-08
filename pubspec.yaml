@@ -2,7 +2,7 @@ name: zodiac
 description: "工具匣（ToolBox）：本地优先的个人智能工具集合，含待办、知识库、IT 资产、安全验证与实用工具。"
 publish_to: 'none'
 
-version: 3.3.2+13
+version: 3.3.3+14
 
 environment:
   sdk: ^3.12.2
