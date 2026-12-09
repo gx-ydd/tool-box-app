@@ -14,6 +14,7 @@ database on the device. No account, no sign-up, no first-party backend.
 - **Application ID / Bundle ID:** `io.github.zgx.toolbox`
 - **Dart package name:** `zodiac` (kept for source compatibility, see
   [Package migration](#package-migration))
+- **License:** [MIT](LICENSE)
 
 ## Table of contents
 
@@ -356,5 +357,16 @@ See [docs/PACKAGE_MIGRATION.md](docs/PACKAGE_MIGRATION.md).
 
 ## License
 
-This repository does **not** contain a `LICENSE` file, so no license is granted or
-implied. Contact the author before reusing the code.
+Released under the [MIT License](LICENSE).
+
+Copyright (c) 2026 gx-ydd
+
+You may use, copy, modify, merge, publish, distribute, sublicense and sell copies of
+this software, provided that the copyright notice and this permission notice are
+included in all copies or substantial portions of the software. The software is
+provided "as is", without warranty of any kind.
+
+Note that the MIT License covers this repository's own source code only. Third-party
+dependencies (listed in `pubspec.yaml`) remain under their respective licenses, and
+the app name, icon and other brand assets are not granted for use in a way that
+suggests endorsement.

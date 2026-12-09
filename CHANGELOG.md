@@ -1,5 +1,14 @@
 # 变更记录
 
+## [未发布]
+
+### 开源协议
+
+- 新增根目录 `LICENSE`（MIT，Copyright (c) 2026 gx-ydd），此前仓库未授予任何许可。
+- `README.md` / `README_CN.md` 的许可证章节由「无 LICENSE 文件」改为 MIT 声明，
+  并补充第三方依赖与品牌资源不在授权范围内的说明。
+- 不影响应用版本号、schema、包名与任何运行时行为。
+
 ## [3.4.1] - 2026-12-09
 
 版本名称：安全加固与国际化补全（Security Hardening and i18n Completion）。
