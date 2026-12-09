@@ -34,6 +34,10 @@ FROM task_instances i
 INNER JOIN tasks t ON t.id = i.task_id
 ''';
 
+  /// 「仍未处理」的公共条件，避免各处重复书写状态枚举。
+  static const String _openStatusClause =
+      'i.status IN (\'pending\',\'snoozed\')';
+
   Future<void> insert(TaskInstance instance) async {
     await _db.insert(
       table,
@@ -230,6 +234,57 @@ INNER JOIN tasks t ON t.id = i.task_id
       "$_baseSelect WHERE i.status IN ('pending','snoozed') AND i.reminder_at > ? "
       'ORDER BY i.reminder_at ASC LIMIT ?',
       <Object?>[DateTimeUtils.toUtcMs(from), limit],
+    );
+    return rows.map(TaskInstance.fromMap).toList(growable: false);
+  }
+
+  /// 按执行记录 ID 精确查询**仍然有效**的未处理记录（键为记录 ID）。
+  ///
+  /// 通知对账必须用它判断「系统里的通知是否还有对应任务」：
+  /// 用 `findOpen(limit: N)` 的结果做包含判断，会把排在 N 条之后的
+  /// 有效任务误判成残留并取消通知（R10）。
+  /// 这里的查询条件是主键 IN，不受总条数影响；已软删除任务
+  /// （`t.deleted_at` 非空）与已结束记录不会被返回。
+  Future<Map<String, TaskInstance>> findOpenByIds(Iterable<String> ids) async {
+    final unique = ids.toSet().toList(growable: false);
+    if (unique.isEmpty) return const <String, TaskInstance>{};
+    final result = <String, TaskInstance>{};
+    // SQLite 变量上限通常为 999，分批绑定避免超限。
+    const chunkSize = 500;
+    for (var start = 0; start < unique.length; start += chunkSize) {
+      final end = start + chunkSize > unique.length
+          ? unique.length
+          : start + chunkSize;
+      final chunk = unique.sublist(start, end);
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await _db.rawQuery(
+        '$_baseSelect WHERE i.id IN ($placeholders) AND $_openStatusClause',
+        chunk,
+      );
+      for (final row in rows) {
+        final instance = TaskInstance.fromMap(row);
+        result[instance.id] = instance;
+      }
+    }
+    return result;
+  }
+
+  /// 提醒时间已过、但仍挂着通知或处于调度失败状态的未处理记录。
+  ///
+  /// 对账需要把它们标记为 `expired` 并取消系统通知。
+  /// 与 `findOpen` 不同，这里**不按条数截断**：只筛选真正有通知痕迹的行，
+  /// 因此不会因为未处理任务超过 1000 条而漏掉该清理的记录。
+  Future<List<TaskInstance>> findOverdueWithNotification({
+    required DateTime now,
+    int limit = 2000,
+  }) async {
+    final rows = await _db.rawQuery(
+      '$_baseSelect WHERE $_openStatusClause '
+      'AND i.reminder_at <= ? '
+      'AND (i.notification_id IS NOT NULL '
+      'OR i.notification_status IN (\'scheduled\',\'deferred\',\'failed\')) '
+      'ORDER BY i.reminder_at ASC LIMIT ?',
+      <Object?>[DateTimeUtils.toUtcMs(now), limit],
     );
     return rows.map(TaskInstance.fromMap).toList(growable: false);
   }

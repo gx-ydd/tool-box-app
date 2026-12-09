@@ -11,7 +11,7 @@
 
 ## 2. 当前版本
 
-- 应用版本：`3.4.0`（`AppConstants.appVersion`，名称「应用标识调整及国际化」）
+- 应用版本：`3.4.1`（`AppConstants.appVersion`，名称「安全加固与国际化补全」）
 - 应用标识：Android `applicationId` / `namespace` 与 iOS Bundle ID 均为
   `io.github.zgx.toolbox`（V3.4.0 起长期使用，见 `docs/PACKAGE_MIGRATION.md`）
 - 数据库 schema：`7`（`AppConstants.databaseVersion`）
@@ -89,6 +89,8 @@ Presentation → Domain → Data
 - 历史迁移脚本**不可变**（只能搬文件/改类名）。
 - 禁止为「修代码 bug」而重建数据库；禁止修改已有主键值。
 - 表与字段生命周期与备份归类见 `DATABASE.md`。
+- MFA 密钥轮换必须写轮换日志（`mfa.rotation.v1.{accountId}`，只含引用与参数）：
+  恢复旧密钥时必须同步恢复旧参数；无法确认一致性时标记 `error`，禁止标记 `active`。
 
 ## 9. 数据迁移规则
 
@@ -103,6 +105,11 @@ Presentation → Domain → Data
 ## 10. 安全模块修改限制
 
 - 明文密钥只能从 `MfaSecretStore` 取，且必须已通过 `MfaLockService` 校验。
+- 会话时间必须区分 `authenticatedAt`（真实验证时间）与 `lastActivityAt`（用户操作时间）：
+  `touch()` 只能更新活动时间，`hasFreshAuthentication` 只能依据认证时间；
+  时长一律用单调时钟（`monotonicClock`）计算，禁止用 `DateTime.now()` 差值判断。
+- 高风险操作（导出全部密钥）必须新鲜认证，并在读取期间校验 `sessionGeneration`，
+  期间被锁定则丢弃已读明文。
 - 密钥引用（`secret_ref`）不得随意更改；替换必须走四阶段补偿。
 - 敏感页面必须包 `SensitiveArea`（隐藏 AI 悬浮、禁止截图）。
 - 日志统一 `LoggerUtils`，禁止打印 Token/密钥/验证码/完整凭证。
@@ -112,6 +119,13 @@ Presentation → Domain → Data
 
 - 唯一出站口 `OpenAiClient.complete`，内部强制 `AiOutboundGuard`；
   **禁止**新建 Dio 请求绕过它。
+- `sanitizeMessages` 采用**字段白名单 + 递归检查**：`role` / `tool_call_id` /
+  `id` / `name` / `type` 原样保留，`content`、`tool_calls[].function.arguments`、
+  `function_call`、工具返回内容必须逐个脱敏；新增消息字段时先判断
+  「是协议标识还是用户可见文本」。
+- 结构化数据必须按**字段名 + 字段值**同时脱敏（`sanitizeJsonString`），
+  禁止用字符串替换改 JSON（会把合法 JSON 改坏）；工具 schema 只脱敏
+  `description`，禁止按字段名清空 `parameters`（那是参数名不是凭证值）。
 - 用户输入命中凭证 → 阻止发送；业务数据/工具结果 → 脱敏后发送。
 - 写入类操作必须 `prepare_*` → 用户确认 → `AiOperationExecutor`。
 - 不注册 MFA 密钥读取工具；不把聊天历史混入 OCR 请求。
@@ -121,6 +135,12 @@ Presentation → Domain → Data
 - 只用 `flutter_local_notifications` 系统调度，**禁止** Dart Timer 轮询替代。
 - 写操作必须先提交事务，再经 `TaskNotificationCoordinator` 动通知。
 - 通知 ID 复用前必须先取消旧闹钟。
+- 对账必须区分**调度窗口**（`findPendingNotifications`）、
+  **有效任务存在性**（`findOpenByIds`，按 payload 主键精确查询）与
+  **已注册通知真实状态**（`findOverdueWithNotification`）；
+  禁止用带 `limit` 的列表查询结果判断「任务是否还存在」。
+- 通知文案（渠道名、按钮、正文、摘要）只能来自 ARB（`AppL10n.strings`），
+  并在语言切换后由对账重排已注册通知；`channelId` 与通知 ID 不得改动。
 - 不得改变提醒语义、渠道 ID、精确闹钟策略。
 - 「已注册」不得表述为「已送达」。
 
@@ -145,7 +165,7 @@ Presentation → Domain → Data
 ## 15. 测试
 
 ```bash
-flutter test                                     # 全量（当前 556 例）
+flutter test                                     # 全量（当前 628 例）
 flutter test test/task_service_test.dart         # 单文件
 flutter test --coverage                          # 覆盖率
 ```

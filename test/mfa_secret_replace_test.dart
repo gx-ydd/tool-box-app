@@ -489,4 +489,103 @@ void main() {
       expect(MfaCategory.otherId, isNotEmpty);
     });
   });
+
+  group('R11 密钥引用与算法参数一致性', () {
+    test('轮换引用丢失时成套恢复旧密钥与旧参数（算法/位数/周期都不同）', () async {
+      final account = await createAccount();
+      final legacyRef = account.secretRef;
+
+      // 轮换到完全不同的参数：算法 sha256、8 位、60 秒。
+      final rotated = await harness.accountService.replaceSecret(
+        account: account,
+        secret: newSecret,
+        algorithm: MfaAlgorithm.sha256,
+        digits: 8,
+        periodSeconds: 60,
+      );
+      expect(rotated.secretRef, isNot(legacyRef));
+      expect(rotated.algorithm, MfaAlgorithm.sha256);
+
+      // 安全存储只恢复了历史键、丢了轮换键。
+      harness.storage.data.remove(rotated.secretRef);
+      harness.storage.data[legacyRef] = oldSecret;
+
+      final report = await harness.accountService.repairOnStartup();
+
+      expect(report.recovered, contains(account.id));
+      expect(report.needsRepair, isEmpty);
+
+      final reloaded = await harness.accountDao.findById(account.id);
+      expect(reloaded!.secretRef, legacyRef);
+      expect(reloaded.storageStatus, MfaStorageStatus.active);
+      // 关键：参数必须跟着密钥一起回到旧的一套，
+      // 否则「旧密钥 + 新参数」会生成永久错误的验证码。
+      expect(reloaded.algorithm, MfaAlgorithm.sha1);
+      expect(reloaded.digits, 6);
+      expect(reloaded.periodSeconds, 30);
+      expect(reloaded.updatedAt, isNotNull);
+
+      final window = await harness.accountService.generateWindow(reloaded);
+      expect(window.code, codeOf(account));
+    });
+
+    test('无法确认参数匹配时标记待修复，且不删除仍可用的旧密钥', () async {
+      final account = await createAccount();
+      final legacyRef = account.secretRef;
+
+      // 模拟旧版本遗留：元数据指向一个不存在的轮换引用，
+      // 同时没有轮换日志可供判断参数。
+      final orphanRef = '${MfaSecretStore.legacyKeyOf(account.id)}.r1';
+      await harness.accountDao.update(account.copyWith(secretRef: orphanRef));
+      harness.storage.data.remove(
+        MfaSecretStore.rotationJournalKeyOf(account.id),
+      );
+      harness.storage.data[legacyRef] = oldSecret;
+
+      final report = await harness.accountService.repairOnStartup();
+
+      expect(report.needsRepair, contains(account.id));
+      expect(report.recovered, isEmpty);
+      expect(report.markedMissing, isEmpty);
+
+      final reloaded = await harness.accountDao.findById(account.id);
+      expect(
+        reloaded!.storageStatus,
+        MfaStorageStatus.error,
+        reason: '无法确认一致性时不得标记 active',
+      );
+      expect(reloaded.canGenerateCode, isFalse);
+      expect(
+        harness.storage.data.containsKey(legacyRef),
+        isTrue,
+        reason: '旧密钥可能仍然有效，不能删除',
+      );
+    });
+
+    test('并发替换被拒绝：上一次轮换未清理完成时不允许再次替换', () async {
+      final account = await createAccount();
+      // 伪造一个未清理的临时引用，模拟上一次轮换异常退出。
+      harness.storage.data[MfaSecretStore.pendingKeyOf(account.id)] = newSecret;
+
+      await expectLater(
+        harness.accountService.replaceSecret(
+          account: account,
+          secret: newSecret,
+          algorithm: MfaAlgorithm.sha1,
+          digits: 6,
+          periodSeconds: 30,
+        ),
+        throwsA(
+          isA<AppException>().having(
+            (error) => error.message,
+            'message',
+            contains('尚未完成'),
+          ),
+        ),
+      );
+      // 元数据未被改动。
+      final reloaded = await harness.accountDao.findById(account.id);
+      expect(reloaded!.secretRef, account.secretRef);
+    });
+  });
 }

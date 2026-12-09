@@ -1,5 +1,6 @@
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/constants/storage_keys.dart';
+import '../../../../core/localization/app_l10n.dart';
 import '../../../../core/services/notification_service.dart';
 import '../../../../core/services/storage_service.dart';
 import '../../../../core/utils/date_time_utils.dart';
@@ -20,6 +21,7 @@ class NotificationReconcileResult {
     this.healthy = 0,
     this.waiting = 0,
     this.overdue = 0,
+    this.rerun = false,
   });
 
   final DateTime checkedAt;
@@ -48,15 +50,26 @@ class NotificationReconcileResult {
   /// 当前仍未处理的逾期任务总数。
   final int overdue;
 
+  /// 本次结果之后是否又因并发触发补跑了一轮对账。
+  final bool rerun;
+
   bool get hasFailure => failed > 0;
 
   int get total =>
       registered + deferred + cancelled + expired + failed + healthy + waiting;
 
   /// 供健康检查页展示的一行摘要。
-  String get summary =>
-      '注册 $registered · 降级 $deferred · 清理 $cancelled · '
-      '逾期 $expired · 等待 $waiting · 失败 $failed';
+  ///
+  /// 按当前语言生成：摘要会被持久化，因此语言切换后要等下一次对账
+  /// 才会显示为新语言（系统通知本身也无法回溯改写）。
+  String get summary => AppL10n.strings.notifReconcileSummary(
+    registered,
+    deferred,
+    cancelled,
+    expired,
+    waiting,
+    failed,
+  );
 }
 
 /// 通知对账与修复服务。
@@ -73,6 +86,13 @@ class NotificationReconcileResult {
 ///    → 取消后按新时间重注册；
 /// 5. 提醒时间已过 → 标记 `expired`，不补弹历史通知，只发一条逾期汇总；
 /// 6. 超出滚动窗口（默认 60 条）→ 保持 `pending`，等待后续对账。
+///
+/// V3.4.1（R10）把三种语义彻底分开，不再共用一个 `findOpen(limit: 1000)`：
+/// - **调度窗口**：只取未来最近的 N 条（`findPendingNotifications`）；
+/// - **有效任务存在性**：按通知 payload 主键精确查询（`findOpenByIds`），
+///   不受总条数限制，因此不会把第 1001 条之后的有效任务误判为残留；
+/// - **已注册通知对应的真实状态**：只为「提醒时间已过且仍挂着通知」的记录
+///   做逾期清理（`findOverdueWithNotification`）。
 ///
 /// 注意：插件返回的待调度列表只能说明"已注册"，**不能证明用户一定收到**。
 class NotificationReconcileService {
@@ -98,6 +118,12 @@ class NotificationReconcileService {
   final int _maxScheduled;
 
   bool _running = false;
+
+  /// 对账进行中又有新的触发（启动/回前台/任务变更几乎同时发生）。
+  ///
+  /// 直接返回旧结果会丢掉这次触发所对应的数据变化，导致「刚改完提醒时间
+  /// 却没有重新注册」；因此记为待补跑，本轮结束后立刻再跑一次。
+  bool _rerunRequested = false;
 
   /// 最近一次对账结果（内存缓存，供页面即时展示）。
   NotificationReconcileResult? lastResult;
@@ -127,201 +153,266 @@ class NotificationReconcileService {
     final current = now ?? _clock();
     // 防重入：启动、恢复前台、任务变更可能几乎同时触发。
     if (_running) {
+      _rerunRequested = true;
       return lastResult ?? NotificationReconcileResult(checkedAt: current);
     }
     _running = true;
-
+    var rerun = false;
     try {
-      final pending = await _notificationService.pendingNotifications();
-      final open = await _instanceDao.findOpen(limit: 1000);
-      final openById = <String, TaskInstance>{
-        for (final instance in open) instance.id: instance,
-      };
+      NotificationReconcileResult result;
+      do {
+        _rerunRequested = false;
+        result = await _reconcileOnce(current: current, catchUp: catchUp);
+        if (_rerunRequested) rerun = true;
+      } while (_rerunRequested);
+      return rerun ? _copyWithRerun(result) : result;
+    } finally {
+      _running = false;
+    }
+  }
 
-      // 按 payload 归组：payload 即执行记录 ID。
-      final pendingByPayload = <String, List<ScheduledNotificationInfo>>{};
-      for (final item in pending) {
-        final payload = item.payload;
-        if (payload == null || payload.isEmpty) continue;
-        final bucket = pendingByPayload.putIfAbsent(
-          payload,
-          () => <ScheduledNotificationInfo>[],
-        );
-        bucket.add(item);
+  NotificationReconcileResult _copyWithRerun(
+    NotificationReconcileResult result,
+  ) {
+    return NotificationReconcileResult(
+      checkedAt: result.checkedAt,
+      registered: result.registered,
+      deferred: result.deferred,
+      cancelled: result.cancelled,
+      expired: result.expired,
+      failed: result.failed,
+      healthy: result.healthy,
+      waiting: result.waiting,
+      overdue: result.overdue,
+      rerun: true,
+    );
+  }
+
+  Future<NotificationReconcileResult> _reconcileOnce({
+    required DateTime current,
+    required bool catchUp,
+  }) async {
+    // 1) 系统侧真实存在的待调度通知，按 payload（执行记录 ID）归组。
+    final pending = await _notificationService.pendingNotifications();
+    final pendingByPayload = <String, List<ScheduledNotificationInfo>>{};
+    for (final item in pending) {
+      final payload = item.payload;
+      if (payload == null || payload.isEmpty) continue;
+      pendingByPayload
+          .putIfAbsent(payload, () => <ScheduledNotificationInfo>[])
+          .add(item);
+    }
+
+    // 2) 调度窗口（只取未来最近的 N 条）。
+    final window = await _instanceDao.findPendingNotifications(
+      from: current,
+      limit: _maxScheduled,
+    );
+    final windowById = <String, TaskInstance>{
+      for (final instance in window) instance.id: instance,
+    };
+
+    // 3) 逾期且仍挂通知的记录（不按总条数截断）。
+    final overdueList = await _instanceDao.findOverdueWithNotification(
+      now: current,
+    );
+    final overdueById = <String, TaskInstance>{
+      for (final instance in overdueList) instance.id: instance,
+    };
+
+    var cancelled = 0;
+    var registered = 0;
+    var deferred = 0;
+    var failed = 0;
+    var expired = 0;
+    var healthy = 0;
+    var missed = 0;
+
+    // 4) 判定其余 payload 的真实状态：主键精确查询，不受列表条数影响。
+    final unresolvedIds = pendingByPayload.keys
+        .where(
+          (id) => !windowById.containsKey(id) && !overdueById.containsKey(id),
+        )
+        .toList(growable: false);
+    final aliveById = await _instanceDao.findOpenByIds(unresolvedIds);
+
+    for (final entry in pendingByPayload.entries) {
+      final id = entry.key;
+      // 窗口内与逾期记录各有专门处理分支，这里不重复动它们。
+      if (windowById.containsKey(id) || overdueById.containsKey(id)) continue;
+
+      final instance = aliveById[id];
+      for (final item in entry.value) {
+        await _notificationService.cancel(item.id);
+        cancelled++;
       }
+      if (instance == null) {
+        // 记录不存在 / 任务已删除 / 已结束 → 真正的残留通知。
+        continue;
+      }
+      // 记录仍有效，但它的提醒时间在滚动窗口之外：清理系统通知、标记等待。
+      // 不能因为「不在窗口内」就当成残留取消后不管，必须写回 pending 状态。
+      if (instance.notificationId != null ||
+          instance.notificationStatus.isRegistered) {
+        await _markWaiting(instance, current);
+      }
+    }
 
-      var cancelled = 0;
-      var registered = 0;
-      var deferred = 0;
-      var failed = 0;
-      var expired = 0;
-      var healthy = 0;
-      var waiting = 0;
-      var missed = 0;
-
-      // 1) 清理不属于任何未处理任务的残留通知，并处理同一 payload 的重复注册。
-      for (final entry in pendingByPayload.entries) {
-        final instance = openById[entry.key];
-        if (instance == null) {
-          for (final item in entry.value) {
-            await _notificationService.cancel(item.id);
-            cancelled++;
-          }
-          continue;
+    // 5) 逾期：取消可能迟到的通知并标记 expired，不补弹历史提醒。
+    for (final instance in overdueList) {
+      final pendingList = pendingByPayload[instance.id];
+      if (pendingList != null) {
+        for (final item in pendingList) {
+          await _notificationService.cancel(item.id);
+          cancelled++;
         }
-        final preferred = _preferred(entry.value, instance.notificationId);
-        for (final item in entry.value) {
-          if (item.id == preferred.id) continue;
+      }
+      final wasRegistered =
+          instance.notificationStatus.isRegistered ||
+          instance.notificationStatus == NotificationStatus.failed;
+      await _scheduler.cancelFor(
+        instance,
+        now: current,
+        status: NotificationStatus.expired,
+      );
+      expired++;
+      if (wasRegistered) missed++;
+    }
+
+    // 6) 未来记录：只保留最近 N 条。
+    // 精确闹钟权限可能在两次对账之间变化：
+    // - 由无变有：deferred 需要升级为精确注册；
+    // - 由有变无：scheduled 需要降级重排，避免状态与实际投递方式不符。
+    //
+    // 语言切换也要重排：已注册通知的标题/正文/按钮文字由系统侧渲染，
+    // 数据库里没有副本，无法就地翻译。策略是「同一轮内取消后立即重注册」，
+    // 既不会留下旧语言通知，也不会出现重复注册。
+    final exactAllowed = await _notificationService
+        .canScheduleExactNotifications();
+    final localeTag = AppL10n.locale.toLanguageTag();
+    final storedLocaleTag = _storageService.getString(
+      StorageKeys.notificationLocaleTag,
+    );
+    final languageChanged =
+        storedLocaleTag != null && storedLocaleTag != localeTag;
+    for (
+      var index = 0;
+      index < window.length && index < _maxScheduled;
+      index++
+    ) {
+      final instance = window[index];
+      final pendingList = pendingByPayload[instance.id];
+      final existing = pendingList == null || pendingList.isEmpty
+          ? null
+          : _preferred(pendingList, instance.notificationId);
+      // 同一记录的多余通知：只保留系统里优先的那一个。
+      if (pendingList != null) {
+        for (final item in pendingList) {
+          if (existing != null && item.id == existing.id) continue;
           await _notificationService.cancel(item.id);
           cancelled++;
         }
       }
 
-      // 2) 逾期记录：取消可能迟到的通知，标记 expired，不补弹历史提醒。
-      final future = <TaskInstance>[];
-      for (final instance in open) {
-        if (instance.reminderAt.isAfter(current)) {
-          future.add(instance);
-          continue;
-        }
+      final scheduledAt = instance.notificationScheduledAt;
+      final drift =
+          scheduledAt == null ||
+          DateTimeUtils.toUtcMs(scheduledAt) !=
+              DateTimeUtils.toUtcMs(instance.reminderAt);
+      final needsUpgrade =
+          exactAllowed &&
+          instance.notificationStatus == NotificationStatus.deferred;
+      final needsDowngrade =
+          !exactAllowed &&
+          instance.notificationStatus == NotificationStatus.scheduled;
+      final isHealthy =
+          existing != null &&
+          !drift &&
+          instance.notificationStatus.isRegistered &&
+          !needsUpgrade &&
+          !needsDowngrade &&
+          !languageChanged;
 
-        final pendingList = pendingByPayload[instance.id];
-        if (pendingList != null) {
-          for (final item in pendingList) {
-            await _notificationService.cancel(item.id);
-            cancelled++;
-          }
-        }
-
-        if (instance.notificationStatus != NotificationStatus.expired ||
-            instance.notificationId != null) {
-          final wasRegistered =
-              instance.notificationStatus.isRegistered ||
-              instance.notificationStatus == NotificationStatus.failed;
-          await _scheduler.cancelFor(
-            instance,
-            now: current,
-            status: NotificationStatus.expired,
+      if (isHealthy) {
+        healthy++;
+        if (instance.notificationId != existing.id) {
+          // 数据库 ID 与系统不一致时以系统为准，避免重复注册。
+          await _instanceDao.updateNotificationStatus(
+            instance.id,
+            status: instance.notificationStatus,
+            notificationId: existing.id,
+            scheduledAt: scheduledAt,
+            error: instance.notificationError,
+            retryCount: instance.notificationRetryCount,
+            checkedAt: current,
           );
-          expired++;
-          if (wasRegistered) missed++;
         }
+        continue;
       }
 
-      // 3) 未来记录：只保留最近 N 条，其余排队等待。
-      // 精确闹钟权限可能在两次对账之间变化：
-      // - 由无变有：deferred 需要升级为精确注册；
-      // - 由有变无：scheduled 需要降级重排，避免状态与实际投递方式不符。
-      final exactAllowed = await _notificationService
-          .canScheduleExactNotifications();
-      future.sort((a, b) => a.reminderAt.compareTo(b.reminderAt));
-      for (var index = 0; index < future.length; index++) {
-        final instance = future[index];
-        final pendingList = pendingByPayload[instance.id];
-        final existing = pendingList == null || pendingList.isEmpty
-            ? null
-            : _preferred(pendingList, instance.notificationId);
-
-        if (index >= _maxScheduled) {
-          if (existing != null) {
-            await _notificationService.cancel(existing.id);
-            cancelled++;
-          }
-          if (instance.notificationId != null ||
-              instance.notificationStatus.isRegistered) {
-            await _markWaiting(instance, current);
-          }
-          waiting++;
-          continue;
-        }
-
-        final scheduledAt = instance.notificationScheduledAt;
-        final drift =
-            scheduledAt == null ||
-            DateTimeUtils.toUtcMs(scheduledAt) !=
-                DateTimeUtils.toUtcMs(instance.reminderAt);
-        final needsUpgrade =
-            exactAllowed &&
-            instance.notificationStatus == NotificationStatus.deferred;
-        final needsDowngrade =
-            !exactAllowed &&
-            instance.notificationStatus == NotificationStatus.scheduled;
-        final isHealthy =
-            existing != null &&
-            !drift &&
-            instance.notificationStatus.isRegistered &&
-            !needsUpgrade &&
-            !needsDowngrade;
-
-        if (isHealthy) {
-          healthy++;
-          if (instance.notificationId != existing.id) {
-            // 数据库 ID 与系统不一致时以系统为准，避免重复注册。
-            await _instanceDao.updateNotificationStatus(
-              instance.id,
-              status: instance.notificationStatus,
-              notificationId: existing.id,
-              scheduledAt: scheduledAt,
-              error: instance.notificationError,
-              retryCount: instance.notificationRetryCount,
-              checkedAt: current,
-            );
-          }
-          continue;
-        }
-
-        if (existing != null) {
-          await _notificationService.cancel(existing.id);
-          cancelled++;
-        }
-
-        final outcome = await _scheduler.scheduleFor(
-          instance,
-          now: current,
-          notificationId: existing?.id,
-        );
-        switch (outcome) {
-          case ReminderScheduleOutcome.scheduled:
-            registered++;
-          case ReminderScheduleOutcome.deferred:
-            deferred++;
-          case ReminderScheduleOutcome.failed:
-            failed++;
-          case ReminderScheduleOutcome.skipped:
-            expired++;
-        }
+      if (existing != null) {
+        await _notificationService.cancel(existing.id);
+        cancelled++;
       }
 
-      final overdue = open
-          .where((item) => !item.reminderAt.isAfter(current))
-          .length;
-
-      if (catchUp && missed > 0 && overdue > 0) {
-        await _notificationService.showOverdueSummary(count: overdue);
-      }
-
-      final result = NotificationReconcileResult(
-        checkedAt: current,
-        registered: registered,
-        deferred: deferred,
-        cancelled: cancelled,
-        expired: expired,
-        failed: failed,
-        healthy: healthy,
-        waiting: waiting,
-        overdue: overdue,
+      final outcome = await _scheduler.scheduleFor(
+        instance,
+        now: current,
+        notificationId: existing?.id,
       );
-
-      lastResult = result;
-      await _persist(result);
-
-      if (result.total > 0) {
-        LoggerUtils.i('通知对账完成：${result.summary}');
+      switch (outcome) {
+        case ReminderScheduleOutcome.scheduled:
+          registered++;
+        case ReminderScheduleOutcome.deferred:
+          deferred++;
+        case ReminderScheduleOutcome.failed:
+          failed++;
+        case ReminderScheduleOutcome.skipped:
+          expired++;
       }
-      return result;
-    } finally {
-      _running = false;
     }
+
+    // 7) 统计：全部来自 COUNT 查询，与列表分页无关。
+    final openTotal = await _instanceDao.countOpen();
+    final futureTotal = await _instanceDao.countOpenFuture(after: current);
+    final overdue = openTotal > futureTotal ? openTotal - futureTotal : 0;
+    // 「等待」= 有效未来记录中超出滚动窗口的数量。
+    final waiting = futureTotal > _maxScheduled
+        ? futureTotal - _maxScheduled
+        : 0;
+
+    // 本轮所有窗口内通知已按当前语言重排，记录标记避免每轮重复重排。
+    // 只在确实存在窗口记录时写入，避免空库也占用标记。
+    if (languageChanged || storedLocaleTag == null) {
+      await _storageService.setString(
+        StorageKeys.notificationLocaleTag,
+        localeTag,
+      );
+    }
+
+    if (catchUp && missed > 0 && overdue > 0) {
+      await _notificationService.showOverdueSummary(count: overdue);
+    }
+
+    final result = NotificationReconcileResult(
+      checkedAt: current,
+      registered: registered,
+      deferred: deferred,
+      cancelled: cancelled,
+      expired: expired,
+      failed: failed,
+      healthy: healthy,
+      waiting: waiting,
+      overdue: overdue,
+    );
+
+    lastResult = result;
+    await _persist(result);
+
+    if (result.total > 0) {
+      LoggerUtils.i('通知对账完成：${result.summary}');
+    }
+    return result;
   }
 
   /// 同一条记录可能因历史原因存在多个通知，优先选择数据库记录的那个 ID。

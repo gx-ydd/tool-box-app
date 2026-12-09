@@ -1,0 +1,52 @@
+name: CI
+
+# 最小质量门禁（R07）：本地化资源生成 → 静态分析 → 单元/Widget 测试。
+#
+# 设计约束：
+# - 只做校验，**不**发布、不签名、不产出可分发安装包；
+# - 不修改仓库分支保护与权限设置；
+# - 版本与 `pubspec.yaml` 的 `environment.sdk` 保持一致，
+#   升级 Flutter 时改这里的 `flutter-version` 一处即可。
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          # 与 AGENTS.md 记录的环境一致（Flutter 3.44.x / Dart 3.12.x）。
+          flutter-version: '3.44.4'
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Generate localizations
+        # generated/ 不入库，必须先由 ARB 生成，否则 analyze/test 会缺类。
+        run: flutter gen-l10n
+
+      - name: Verify formatting
+        run: dart format --output=none --set-exit-if-changed .
+
+      - name: Static analysis
+        run: flutter analyze
+
+      - name: Tests
+        # 测试使用内存 SQLite（sqflite_common_ffi），无需模拟器。
+        run: flutter test

@@ -120,7 +120,11 @@ final notificationHealthProvider =
     });
 
 /// 下一次提醒的可读描述。
-String describeNextReminder(DateTime? value) {
-  if (value == null) return '暂无计划提醒';
+/// 下一次提醒的展示文本；`null` 表示没有计划提醒。
+///
+/// 这里只负责格式化时间，**空态文案由界面层按语言决定**（R09），
+/// 避免 provider（无 `BuildContext`）硬编码中文。
+String? describeNextReminder(DateTime? value) {
+  if (value == null) return null;
   return DateTimeUtils.formatDateTime(value.toLocal());
 }

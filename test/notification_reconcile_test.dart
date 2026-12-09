@@ -1,4 +1,6 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zodiac/core/localization/app_l10n.dart';
 import 'package:zodiac/core/constants/storage_keys.dart';
 import 'package:zodiac/features/tasks/data/models/repeat_type.dart';
 import 'package:zodiac/features/tasks/data/models/task_action_log.dart';
@@ -10,6 +12,8 @@ void main() {
   late TestEnv env;
 
   setUp(() async {
+    // 降级原因与对账摘要按当前语言生成，这里固定简体中文断言文案。
+    AppL10n.debugLocale = const Locale('zh');
     env = await createTestEnv();
   });
 

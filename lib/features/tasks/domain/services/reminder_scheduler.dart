@@ -1,4 +1,5 @@
 import '../../../../core/exceptions/app_exception.dart';
+import '../../../../core/localization/app_l10n.dart';
 import '../../../../core/services/notification_service.dart';
 import '../../../../core/utils/date_time_utils.dart';
 import '../../../../core/utils/id_utils.dart';
@@ -93,7 +94,9 @@ class ReminderScheduler {
             : NotificationStatus.deferred,
         notificationId: id,
         scheduledAt: instance.reminderAt,
-        error: exact ? null : '未获得精确闹钟权限，系统可能延后送达',
+        // 降级原因会写进 notification_error 并在健康检查页展示，
+        // 因此按当前界面语言生成；写入后语言切换不会改写历史记录。
+        error: exact ? null : AppL10n.strings.notifErrorExactAlarmDegraded,
         retryCount: 0,
         checkedAt: current,
       );
@@ -172,8 +175,12 @@ class ReminderScheduler {
   }
 
   /// 通知正文：任务描述摘要 + 计划处理时间。
+  ///
+  /// 没有 `BuildContext`：本地通知在系统侧渲染，只能走 [AppL10n]。
   static String buildNotificationBody(TaskInstance instance) {
-    final time = '计划时间：${DateTimeUtils.formatDateTime(instance.scheduledAt)}';
+    final time = AppL10n.strings.notifPlannedAt(
+      DateTimeUtils.formatDateTime(instance.scheduledAt),
+    );
     final description = instance.descriptionSnapshot?.trim();
     if (description == null || description.isEmpty) return time;
     final summary = description.length > 60

@@ -1,5 +1,100 @@
 # 变更记录
 
+## [3.4.1] - 2026-12-09
+
+版本名称：安全加固与国际化补全（Security Hardening and i18n Completion）。
+不改数据库结构（schema 仍为 `7`）、不改包名/Bundle ID、不改通知渠道 ID
+（`ops_task_reminder`）与备份格式版本。测试基线由 585 例提升到 628 例。
+
+### AI 出站安全（R01 / R02）
+
+- `AiOutboundGuard.sanitizeMessages` 由「只看 content / text」改为
+  **消息字段白名单 + 递归检查**：覆盖 `content`（字符串与多模态分段）、
+  `tool_calls[].function.arguments`、旧协议 `function_call`、工具返回消息、
+  System Prompt 与历史消息；厂商扩展字段递归脱敏字符串。
+- 明确保留协议标识（`role` / `tool_call_id` / `id` / `name` / `type` / `index`），
+  脱敏后 Tool Call ID、工具名与 tool 消息的配对关系不变。
+- 新增 `sanitizeToolSchemas`：只脱敏 `description`，保留 `name` 与 `parameters`，
+  防止把参数名 `api_key` 当成凭证值清空而破坏 JSON Schema。
+- `sanitizeJsonString` 改为**先解析再按字段名+字段值**处理：`password` / `passwd` /
+  `secret` / `secret_key` / `api_key` / `access_token` / `refresh_token` /
+  `client_secret` / `authorization` / `private_key` / `mfa_secret` / `totp_secret`
+  等字段名整体替换；支持嵌套 Map/List 与「字段值是 JSON 文本」的递归。
+- 字段名判定先归一化再精确/后缀匹配，`task_id` / `instance_id` /
+  `ip_address` / `token_count` / `sort_order` 等业务字段不受影响。
+- 赋值型凭证的字符集放宽到「非空白、非引号」，修正 `password=P@ss...` 这类
+  含符号密码漏检的问题；解析失败时退回纯文本检查而不是原样外发。
+
+### MFA 会话（R03）
+
+- `MfaLockState` 拆分 `authenticatedAt`（真实身份验证成功时间）与
+  `lastActivityAt`（最后一次有效用户操作时间），移除含义混淆的 `unlockedAt`。
+- `MfaLockService.touch()` 只更新活动时间，**不再刷新认证时间**；
+  `hasFreshAuthentication` 依据认证时间判断，空闲锁定依据活动时间。
+- 会话时长改用**单调时钟**（默认 `Stopwatch`，可注入），系统时间回拨无法延长会话。
+- 导出全部 MFA 密钥前强制新鲜认证；导出过程记录 `sessionGeneration`，
+  期间被锁定则丢弃已读出的明文、不落盘。
+
+### 通知（R09 / R10）
+
+- 通知渠道名称/描述、三个操作按钮、测试通知、逾期汇总、提醒正文
+  「计划时间」、对账摘要全部走 ARB（`AppL10n`，无 `BuildContext`）。
+- 语言切换后对账会重排窗口内通知（同一轮内取消后立即重注册），
+  用 `notification.locale_tag` 记录上次注册语言，避免每轮重复重排。
+- `NotificationReconcileService` 拆分三种语义：调度窗口
+  （`findPendingNotifications`，最近 N 条）、有效任务存在性
+  （`findOpenByIds`，按通知 payload 主键精确查询）、已注册通知真实状态
+  （`findOverdueWithNotification`）。修复「未处理任务超过 1000 条时，
+  排在第 1000 条之后的有效任务通知被误判为残留并取消」。
+- 统计改为 `countOpen` / `countOpenFuture` 聚合，不再受列表分页影响。
+- 对账进行中收到新触发时记为待补跑，本轮结束后立刻再跑一轮，不再静默丢弃。
+
+### MFA 密钥恢复一致性（R11）
+
+- 新增轮换日志 `mfa.rotation.v1.{accountId}`（只含上一引用与算法/位数/周期，
+  不含密钥）：轮换引用丢失时**成套**恢复旧密钥与旧参数。
+- 无法确认旧密钥对应哪套参数时标记 `MfaStorageStatus.error`
+  （`MfaRepairReport.needsRepair`），不再把旧密钥配新参数标记为 `active`，
+  也不删除仍可能有效的旧密钥。
+- 并发替换保护：上一次轮换未清理完成（存在 `.pending`）时拒绝新的替换。
+
+### 备份恢复（R12）
+
+- 恢复状态覆盖**全部**分量：业务数据、附件、全文索引、通知。
+  FTS5 重建失败不再只记录 warning，而是判定 `partial_success`；
+  新增 `BackupRestoreResult.ftsFailed` 与相应摘要文案。
+- 附件暂存目录写入 `manifest.json`（路径 + SHA256 + 暂存文件名），
+  新增 `recoverInterruptedAttachments()`：数据库已提交但附件未写完时，
+  启动或下次恢复前可幂等续写；无清单的残留目录直接清理。
+- 启动协调器（`NotificationCoordinator`）在首次恢复时调用一次续写。
+
+### 业务异常国际化（R05）
+
+- `AppException` 新增稳定 `code` 与 `params`；`userMessageOf` 优先按 code
+  取当前语言文案（`AppErrorMessages`），无 code 时回退原 `message`。
+- 已接入：AI 出站阻止、AI 客户端全部错误分支、数据库版本不兼容、
+  通知初始化/调度失败、MFA 锁定与密钥缺失、MFA 导出二次验证。
+- 技术细节仍在 `detail` 中保留（脱敏后），仅用于诊断。
+
+### 历史任务分类国际化（R06）
+
+- `TaskCategoryLocalization.snapshotLabel` 不再「按中文名称全表比对」，
+  改为「内置稳定 ID + 未改名的种子名」双重判定；用户自建的同名分类
+  与改过名的内置分类一律保留原始快照。
+
+### 其他
+
+- MFA 备份页与提醒健康检查页完成全量本地化（标题、按钮、安全提示、
+  密码校验、文件选择、导出/导入结果、权限与系统限制说明）。
+- 新增 `docs/RELEASE_SIGNING.md`：记录当前 Release 仍使用 debug 签名，
+  给出正式签名与数据迁移方案（本次未改签名、未生成私钥）。
+- 新增最小 GitHub Actions（`flutter gen-l10n` → `analyze` → `test`）。
+- 新增测试：`ai_outbound_structure_test`、`mfa_session_time_test`、
+  `task_category_snapshot_test`、`notification_reconcile_scale_test`、
+  `backup_attachment_recovery_test`、`app_error_localization_test`、
+  `i18n_page_guard_test`，并在 `mfa_secret_replace_test` 补 3 个一致性用例。
+
+
 ## [3.4.0] - 2026-12-08
 
 版本名称：应用标识调整及国际化（Application Identity and Internationalization）。

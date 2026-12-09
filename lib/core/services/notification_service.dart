@@ -6,6 +6,8 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../constants/app_constants.dart';
 import '../exceptions/app_exception.dart';
+import '../localization/app_error_messages.dart';
+import '../localization/app_l10n.dart';
 import '../utils/date_time_utils.dart';
 import '../utils/logger_utils.dart';
 import '../utils/platform_utils.dart';
@@ -135,8 +137,15 @@ class NotificationService {
   final SystemSettingsService _systemSettings;
 
   static const String channelId = 'ops_task_reminder';
-  static const String channelName = '工具匣提醒';
-  static const String channelDescription = '待办与周期任务的定时提醒通知';
+
+  /// 渠道名称/描述走本地化资源。
+  ///
+  /// 注意：Android 渠道一旦创建，名称与描述**不会**随后续版本修改而更新
+  /// （这是系统行为），但 [channelId] 保持不变，因此升级不会丢失用户已有的
+  /// 渠道设置（重要性、声音等）。
+  String get channelName => AppL10n.strings.notifChannelName;
+
+  String get channelDescription => AppL10n.strings.notifChannelDescription;
 
   static const String categoryId = 'ops_task_actions';
   static const String actionOpen = 'open';
@@ -168,6 +177,7 @@ class NotificationService {
     const androidSettings = AndroidInitializationSettings(
       '@mipmap/ic_launcher',
     );
+    final l10n = AppL10n.strings;
     // DarwinNotificationAction 使用 factory 构造，无法作为 const 表达式。
     final darwinSettings = DarwinInitializationSettings(
       // 权限由引导页/设置页显式申请，避免启动即弹窗。
@@ -180,21 +190,21 @@ class NotificationService {
           actions: <DarwinNotificationAction>[
             DarwinNotificationAction.plain(
               actionComplete,
-              '已处理',
+              l10n.notifActionComplete,
               options: <DarwinNotificationActionOption>{
                 DarwinNotificationActionOption.foreground,
               },
             ),
             DarwinNotificationAction.plain(
               actionSnooze,
-              '稍后提醒',
+              l10n.notifActionSnooze,
               options: <DarwinNotificationActionOption>{
                 DarwinNotificationActionOption.foreground,
               },
             ),
             DarwinNotificationAction.plain(
               actionOpen,
-              '查看任务',
+              l10n.notifActionOpen,
               options: <DarwinNotificationActionOption>{
                 DarwinNotificationActionOption.foreground,
               },
@@ -224,7 +234,11 @@ class NotificationService {
       LoggerUtils.i('本地通知服务初始化完成');
     } catch (error, stackTrace) {
       LoggerUtils.e('本地通知初始化失败', error: error, stackTrace: stackTrace);
-      throw const AppException(AppErrorType.unknown, '通知服务初始化失败，提醒功能可能无法正常工作');
+      throw AppException(
+        AppErrorType.unknown,
+        AppL10n.strings.notifInitFailed,
+        code: AppErrorMessages.notificationInitFailed,
+      );
     }
   }
 
@@ -318,11 +332,12 @@ class NotificationService {
   ///
   /// 该方法保证一定返回可展示的结果，不允许静默失败。
   Future<ExactAlarmRequestResult> requestExactAlarmPermission() async {
+    final l10n = AppL10n.strings;
     if (!PlatformUtils.isAndroid) {
-      return const ExactAlarmRequestResult(
+      return ExactAlarmRequestResult(
         outcome: ExactAlarmRequestOutcome.unsupported,
         granted: false,
-        message: '当前平台不需要精确闹钟权限',
+        message: l10n.notifExactAlarmNoNeedPlatform,
       );
     }
 
@@ -336,15 +351,15 @@ class NotificationService {
       return ExactAlarmRequestResult(
         outcome: ExactAlarmRequestOutcome.unsupported,
         granted: true,
-        message: '当前系统（Android 12 以下）无需额外授权',
+        message: l10n.notifExactAlarmNoNeedSdk,
       );
     }
 
     if (await canScheduleExactNotifications()) {
-      return const ExactAlarmRequestResult(
+      return ExactAlarmRequestResult(
         outcome: ExactAlarmRequestOutcome.alreadyGranted,
         granted: true,
-        message: '精确闹钟权限已开启',
+        message: l10n.notifExactAlarmAlreadyOn,
       );
     }
 
@@ -387,16 +402,16 @@ class NotificationService {
     LoggerUtils.i('精确闹钟授权返回，当前状态=$granted');
 
     if (granted) {
-      return const ExactAlarmRequestResult(
+      return ExactAlarmRequestResult(
         outcome: ExactAlarmRequestOutcome.granted,
         granted: true,
-        message: '精确闹钟权限已开启，正在校准提醒',
+        message: l10n.notifExactAlarmJustOn,
       );
     }
-    return const ExactAlarmRequestResult(
+    return ExactAlarmRequestResult(
       outcome: ExactAlarmRequestOutcome.notGranted,
       granted: false,
-      message: '尚未开启精确闹钟权限，提醒可能延后；可再次点击申请，或到系统设置手动开启',
+      message: l10n.notifExactAlarmStillOff,
     );
   }
 
@@ -405,41 +420,40 @@ class NotificationService {
     required String reason,
     String? detail,
   }) async {
+    final l10n = AppL10n.strings;
     final outcome = await _systemSettings.openExactAlarmSettings();
     switch (outcome) {
       case ExactAlarmSettingsOutcome.opened:
         return ExactAlarmRequestResult(
           outcome: ExactAlarmRequestOutcome.openedSettings,
           granted: false,
-          message: '已打开系统授权页面，开启后返回应用会自动刷新；若已开启仍提示未授权，请到系统设置手动检查',
+          message: l10n.notifExactAlarmOpenedSettings,
           errorDetail: '$reason${detail == null ? '' : '：$detail'}',
         );
       case ExactAlarmSettingsOutcome.alreadyGranted:
-        return const ExactAlarmRequestResult(
+        return ExactAlarmRequestResult(
           outcome: ExactAlarmRequestOutcome.alreadyGranted,
           granted: true,
-          message: '精确闹钟权限已开启',
+          message: l10n.notifExactAlarmAlreadyOn,
         );
       case ExactAlarmSettingsOutcome.unsupported:
-        return const ExactAlarmRequestResult(
+        return ExactAlarmRequestResult(
           outcome: ExactAlarmRequestOutcome.unsupported,
           granted: true,
-          message: '当前系统无需额外授权',
+          message: l10n.notifExactAlarmNoNeedSdk,
         );
       case ExactAlarmSettingsOutcome.appDetails:
         return ExactAlarmRequestResult(
           outcome: ExactAlarmRequestOutcome.openedSettings,
           granted: false,
-          message:
-              '已打开应用详情页，请进入「闹钟和提醒」手动允许；'
-              '不同厂商路径可能为「权限管理 → 特殊权限」',
+          message: l10n.notifExactAlarmAppDetails,
           errorDetail: reason,
         );
       case ExactAlarmSettingsOutcome.unavailable:
         return ExactAlarmRequestResult(
           outcome: ExactAlarmRequestOutcome.failed,
           granted: false,
-          message: '无法打开系统授权页面，请手动进入「设置 → 应用 → 工具匣 → 权限」开启闹钟和提醒',
+          message: l10n.notifExactAlarmUnavailable,
           errorDetail: '$reason${detail == null ? '' : '：$detail'}',
         );
     }
@@ -460,10 +474,14 @@ class NotificationService {
 
     final tzTime = tz.TZDateTime.from(when.toUtc(), _timezoneService.location);
     if (!tzTime.isAfter(tz.TZDateTime.now(_timezoneService.location))) {
-      throw const AppException(AppErrorType.validation, '提醒时间已过，无法注册通知');
+      throw AppException(
+        AppErrorType.validation,
+        AppL10n.strings.notifTimePassed,
+      );
     }
 
     final exactAllowed = await canScheduleExactNotifications();
+    final l10n = AppL10n.strings;
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
         channelId,
@@ -473,22 +491,22 @@ class NotificationService {
         priority: Priority.high,
         category: AndroidNotificationCategory.reminder,
         styleInformation: BigTextStyleInformation(body),
-        actions: const <AndroidNotificationAction>[
+        actions: <AndroidNotificationAction>[
           AndroidNotificationAction(
             actionComplete,
-            '已处理',
+            l10n.notifActionComplete,
             showsUserInterface: true,
             cancelNotification: true,
           ),
           AndroidNotificationAction(
             actionSnooze,
-            '稍后提醒',
+            l10n.notifActionSnooze,
             showsUserInterface: true,
             cancelNotification: false,
           ),
           AndroidNotificationAction(
             actionOpen,
-            '查看任务',
+            l10n.notifActionOpen,
             showsUserInterface: true,
             cancelNotification: false,
           ),
@@ -524,8 +542,9 @@ class NotificationService {
       LoggerUtils.e('注册通知失败 #$id', error: error, stackTrace: stackTrace);
       throw AppException(
         AppErrorType.unknown,
-        '提醒注册失败，请检查通知权限',
+        AppL10n.strings.notifScheduleFailed,
         detail: error.toString(),
+        code: AppErrorMessages.notificationScheduleFailed,
       );
     }
   }
@@ -594,13 +613,17 @@ class NotificationService {
   /// 用于健康检查页验证通知渠道、权限与系统展示链路是否可用。
   Future<void> showTestNotification() async {
     if (!PlatformUtils.isMobile) {
-      throw const AppException(AppErrorType.validation, '当前平台不支持本地通知');
+      throw AppException(
+        AppErrorType.validation,
+        AppL10n.strings.notifPermissionPlatformUnsupported,
+      );
     }
     try {
+      final l10n = AppL10n.strings;
       await _plugin.show(
         id: AppConstants.testNotificationId,
-        title: '测试提醒',
-        body: '如果你看到这条通知，说明本地通知渠道与权限正常。',
+        title: l10n.notifTestTitle,
+        body: l10n.notifTestBody,
         notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
             channelId,
@@ -609,9 +632,7 @@ class NotificationService {
             importance: Importance.max,
             priority: Priority.high,
             category: AndroidNotificationCategory.reminder,
-            styleInformation: const BigTextStyleInformation(
-              '如果你看到这条通知，说明本地通知渠道与权限正常。',
-            ),
+            styleInformation: BigTextStyleInformation(l10n.notifTestBody),
           ),
           iOS: const DarwinNotificationDetails(
             presentAlert: true,
@@ -623,7 +644,7 @@ class NotificationService {
       );
     } catch (error, stackTrace) {
       LoggerUtils.e('发送测试通知失败', error: error, stackTrace: stackTrace);
-      throw const AppException(AppErrorType.unknown, '测试通知发送失败，请检查通知权限');
+      throw AppException(AppErrorType.unknown, AppL10n.strings.notifTestFailed);
     }
   }
 
@@ -634,11 +655,12 @@ class NotificationService {
   Future<void> showOverdueSummary({required int count}) async {
     if (!PlatformUtils.isMobile || count <= 0) return;
     try {
+      final l10n = AppL10n.strings;
       await _plugin.show(
         id: AppConstants.overdueSummaryNotificationId,
-        title: '有 $count 个待办已逾期',
-        body: '打开应用查看并处理。为避免打扰，逾期提醒仅汇总发送一次。',
-        notificationDetails: const NotificationDetails(
+        title: l10n.notifOverdueTitle(count),
+        body: l10n.notifOverdueBody,
+        notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
             channelId,
             channelName,

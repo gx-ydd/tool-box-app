@@ -9,6 +9,7 @@ import '../../../../app/providers/app_providers.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/exceptions/app_exception.dart';
 import '../../../../core/utils/date_time_utils.dart';
+import '../../../../core/localization/l10n_context.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../../domain/services/mfa_backup_service.dart';
 
@@ -44,38 +45,48 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
     if (forceFresh && !lockService.hasFreshAuthentication) {
       final result = await lockService.reauthenticate(reason: reason);
       if (!result.isSuccess && mounted) {
-        showAppSnack(context, result.message ?? '身份验证未通过', isError: true);
+        showAppSnack(
+          context,
+          result.message ?? context.l10n.commonOperationFailed,
+          isError: true,
+        );
       }
       return result.isSuccess;
     }
     if (lockService.isUnlocked) return true;
     final result = await lockService.unlock(reason: reason);
     if (!result.isSuccess && mounted) {
-      showAppSnack(context, result.message ?? '身份验证未通过', isError: true);
+      showAppSnack(
+        context,
+        result.message ?? context.l10n.commonOperationFailed,
+        isError: true,
+      );
     }
     return result.isSuccess;
   }
 
   Future<void> _export() async {
-    if (!await _ensureUnlocked('验证身份以导出验证器加密备份', forceFresh: true)) {
+    final l10n = context.l10n;
+    if (!await _ensureUnlocked(
+      l10n.mfaBackupVerifyToExport,
+      forceFresh: true,
+    )) {
       return;
     }
     if (_password.text.trim().length < 8) {
-      setState(() => _error = '备份密码至少 8 位');
+      setState(() => _error = l10n.mfaBackupPasswordTooShort);
       return;
     }
     if (_password.text != _confirm.text) {
-      setState(() => _error = '两次输入的密码不一致');
+      setState(() => _error = l10n.mfaBackupPasswordMismatch);
       return;
     }
     if (!mounted) return;
     final confirmed = await showConfirmDialog(
       context,
-      title: '确认导出验证器备份',
-      message:
-          '备份文件包含你的 MFA 密钥，任何人获得该文件并知道密码即可生成验证码。'
-          '密码丢失后无法恢复，本应用不会保存备份密码。',
-      confirmText: '我已了解，导出',
+      title: l10n.mfaBackupConfirmExportTitle,
+      message: l10n.mfaBackupConfirmExportMessage,
+      confirmText: l10n.mfaBackupConfirmExportAction,
     );
     if (!confirmed) return;
 
@@ -96,7 +107,7 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
         _password.clear();
         _confirm.clear();
       });
-      showAppSnack(context, '备份已导出');
+      showAppSnack(context, context.l10n.mfaBackupExportedToast);
     } on AppException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -110,7 +121,7 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
     try {
       final files = await FilePicker.pickFiles(
         type: FileType.any,
-        dialogTitle: '选择验证器备份文件',
+        dialogTitle: context.l10n.mfaBackupPickFileDialog,
       );
       final path = files.isEmpty ? null : files.single.path;
       if (path == null) return;
@@ -140,10 +151,10 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
     final file = _importFile;
     if (file == null) return;
     if (_importPassword.text.trim().isEmpty) {
-      setState(() => _error = '请输入备份密码');
+      setState(() => _error = context.l10n.mfaBackupPasswordRequired);
       return;
     }
-    if (!await _ensureUnlocked('验证身份以恢复验证器备份')) return;
+    if (!await _ensureUnlocked(context.l10n.mfaBackupVerifyToImport)) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -159,10 +170,10 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
       });
       await showConfirmDialog(
         context,
-        title: '恢复完成',
+        title: context.l10n.mfaBackupImportDoneTitle,
         message: result.summary,
-        confirmText: '知道了',
-        cancelText: '关闭',
+        confirmText: context.l10n.mfaBackupImportDoneAction,
+        cancelText: context.l10n.commonClose,
       );
     } on AppException catch (error) {
       if (!mounted) return;
@@ -176,8 +187,9 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     return Scaffold(
-      appBar: AppBar(title: const Text('加密备份与恢复')),
+      appBar: AppBar(title: Text(l10n.mfaBackupTitle)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
           AppSpacing.lg,
@@ -192,12 +204,7 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
               color: theme.colorScheme.errorContainer.withValues(alpha: 0.35),
               borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
             ),
-            child: Text(
-              '验证器备份与普通数据备份完全独立。文件使用 AES-256-GCM 加密，'
-              '密码由你保管；本应用不保存密码，忘记密码将无法恢复。'
-              '换机后请及时重新导出备份。',
-              style: theme.textTheme.bodySmall,
-            ),
+            child: Text(l10n.mfaBackupIntro, style: theme.textTheme.bodySmall),
           ),
           const SizedBox(height: AppSpacing.md),
           if (_error != null)
@@ -217,27 +224,29 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
             ),
           if (_busy) const LinearProgressIndicator(),
           const SizedBox(height: AppSpacing.md),
-          Text('导出加密备份', style: theme.textTheme.titleSmall),
+          Text(l10n.mfaBackupExportSection, style: theme.textTheme.titleSmall),
           const SizedBox(height: AppSpacing.sm),
           TextField(
             controller: _password,
             obscureText: true,
-            decoration: const InputDecoration(
-              labelText: '备份密码',
-              hintText: '至少 8 位，建议包含大小写字母、数字与符号',
+            decoration: InputDecoration(
+              labelText: l10n.mfaBackupPasswordLabel,
+              hintText: l10n.mfaBackupPasswordHint,
             ),
           ),
           const SizedBox(height: AppSpacing.md),
           TextField(
             controller: _confirm,
             obscureText: true,
-            decoration: const InputDecoration(labelText: '再次输入密码'),
+            decoration: InputDecoration(
+              labelText: l10n.mfaBackupPasswordConfirmLabel,
+            ),
           ),
           const SizedBox(height: AppSpacing.md),
           FilledButton.icon(
             onPressed: _busy ? null : _export,
             icon: const Icon(Icons.lock_outline_rounded, size: 18),
-            label: const Text('导出加密备份'),
+            label: Text(l10n.mfaBackupExportAction),
           ),
           if (_exportedPath != null) ...<Widget>[
             const SizedBox(height: AppSpacing.md),
@@ -247,7 +256,10 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text('备份文件已保存到应用私有目录', style: theme.textTheme.labelLarge),
+                    Text(
+                      l10n.mfaBackupExportedTitle,
+                      style: theme.textTheme.labelLarge,
+                    ),
                     const SizedBox(height: AppSpacing.sm),
                     SelectableText(
                       _exportedPath!,
@@ -258,7 +270,7 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
                     ),
                     const SizedBox(height: AppSpacing.sm),
                     Text(
-                      '建议把文件转移到安全位置（如加密 U 盘），并删除设备上的多余副本。',
+                      l10n.mfaBackupTransferHint,
                       style: theme.textTheme.bodySmall,
                     ),
                     Align(
@@ -269,11 +281,11 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
                             ClipboardData(text: _exportedPath!),
                           );
                           if (context.mounted) {
-                            showAppSnack(context, '路径已复制');
+                            showAppSnack(context, l10n.mfaBackupPathCopied);
                           }
                         },
                         icon: const Icon(Icons.copy_rounded, size: 16),
-                        label: const Text('复制路径'),
+                        label: Text(l10n.mfaBackupCopyPath),
                       ),
                     ),
                   ],
@@ -282,12 +294,12 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
             ),
           ],
           const Divider(height: AppSpacing.xxl),
-          Text('从备份恢复', style: theme.textTheme.titleSmall),
+          Text(l10n.mfaBackupImportSection, style: theme.textTheme.titleSmall),
           const SizedBox(height: AppSpacing.sm),
           OutlinedButton.icon(
             onPressed: _busy ? null : _pickBackup,
             icon: const Icon(Icons.folder_open_outlined, size: 18),
-            label: const Text('选择备份文件'),
+            label: Text(l10n.mfaBackupPickFile),
           ),
           if (_importInfo != null) ...<Widget>[
             const SizedBox(height: AppSpacing.md),
@@ -297,17 +309,26 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text('文件信息', style: theme.textTheme.labelLarge),
+                    Text(
+                      l10n.mfaBackupFileInfoTitle,
+                      style: theme.textTheme.labelLarge,
+                    ),
                     const SizedBox(height: AppSpacing.sm),
-                    _infoRow('格式版本', 'v${_importInfo!.formatVersion}'),
-                    _infoRow('应用版本', _importInfo!.appVersion),
                     _infoRow(
-                      '创建时间',
+                      l10n.mfaBackupFormatVersion,
+                      'v${_importInfo!.formatVersion}',
+                    ),
+                    _infoRow(l10n.mfaBackupAppVersion, _importInfo!.appVersion),
+                    _infoRow(
+                      l10n.mfaBackupCreatedAt,
                       DateTimeUtils.formatDateTime(_importInfo!.createdAt),
                     ),
-                    _infoRow('账号数量', '${_importInfo!.accountCount}'),
                     _infoRow(
-                      '文件大小',
+                      l10n.mfaBackupAccountCount,
+                      '${_importInfo!.accountCount}',
+                    ),
+                    _infoRow(
+                      l10n.mfaBackupFileSize,
                       '${(_importInfo!.fileSizeBytes / 1024).toStringAsFixed(1)} KB',
                     ),
                     _infoRow('SHA256', _importInfo!.sha256),
@@ -319,12 +340,14 @@ class _MfaBackupPageState extends ConsumerState<MfaBackupPage> {
             TextField(
               controller: _importPassword,
               obscureText: true,
-              decoration: const InputDecoration(labelText: '备份密码'),
+              decoration: InputDecoration(
+                labelText: l10n.mfaBackupPasswordLabel,
+              ),
             ),
             const SizedBox(height: AppSpacing.md),
             FilledButton.tonal(
               onPressed: _busy ? null : _import,
-              child: const Text('解密并恢复'),
+              child: Text(l10n.mfaBackupDecryptAction),
             ),
           ],
         ],

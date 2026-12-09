@@ -12,11 +12,16 @@ import 'package:zodiac/features/authenticator/domain/services/mfa_secret_store.d
 /// 可手动推进的时钟。
 class _FakeClock {
   DateTime _now = DateTime(2026, 12, 6, 12);
+  Duration _elapsed = Duration.zero;
 
   DateTime now() => _now;
 
+  /// 单调时间：`MfaLockService` 用它计算会话时长，必须与系统时间同步推进。
+  Duration elapsed() => _elapsed;
+
   void advance(Duration duration) {
     _now = _now.add(duration);
+    _elapsed += duration;
   }
 }
 
@@ -97,6 +102,7 @@ void main() {
       authenticator: authenticator,
       idleSeconds: 60,
       clock: clock.now,
+      monotonicClock: clock.elapsed,
       idleTimerFactory: (delay, callback) {
         timers.add((delay: delay, fire: callback));
         return Timer(const Duration(days: 30), () {});

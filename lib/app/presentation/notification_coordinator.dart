@@ -37,6 +37,9 @@ class _NotificationCoordinatorState
   Timer? _reconcileTimer;
   bool _recovering = false;
 
+  /// 中断附件续写只需在本次进程内做一次（幂等，但没必要每次回前台都扫盘）。
+  bool _attachmentRecoveryDone = false;
+
   /// 通知按钮可能被连点，短时间内相同操作只处理一次。
   String? _lastTapKey;
   DateTime? _lastTapAt;
@@ -93,6 +96,14 @@ class _NotificationCoordinatorState
     if (_recovering || !mounted) return;
     _recovering = true;
     try {
+      if (!_attachmentRecoveryDone) {
+        _attachmentRecoveryDone = true;
+        // 数据库已提交但附件没写完（恢复过程中被杀掉）：按暂存清单续写。
+        // 失败不影响通知对账，只在日志里留痕。
+        await ref
+            .read(businessBackupServiceProvider)
+            .recoverInterruptedAttachments();
+      }
       await ref.read(taskServiceProvider).recoverOnStartup();
       // App 可能已在恢复过程中退出：此时再 invalidate / refresh 会把已失活的
       // 订阅者标记为脏，触发「dirty widget in the wrong build scope」。

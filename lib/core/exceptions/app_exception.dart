@@ -1,3 +1,5 @@
+import '../localization/app_error_messages.dart';
+
 /// 统一的应用错误模型。
 ///
 /// 所有对外抛出的异常都应转换为 [AppException]，由 UI 层展示 [message]，
@@ -35,9 +37,26 @@ enum AppErrorType {
 }
 
 class AppException implements Exception {
-  const AppException(this.type, this.message, {this.detail, this.statusCode});
+  const AppException(
+    this.type,
+    this.message, {
+    this.detail,
+    this.statusCode,
+    this.code,
+    this.params,
+  });
 
   final AppErrorType type;
+
+  /// 稳定的错误标识（例如 `ai.outbound_blocked`）。
+  ///
+  /// 为什么需要它：`message` 是**某一时刻某种语言**的文案，直接展示会在
+  /// 语言切换后保留旧语言。带 [code] 的异常在展示时按当前语言重新取文案
+  /// （见 [userMessageOf]），`message` 仅作为没有对应翻译时的兜底与日志内容。
+  final String? code;
+
+  /// 错误文案的占位符参数（例如状态码、数量），不包含任何敏感数据。
+  final Map<String, Object?>? params;
 
   /// HTTP 状态码（仅网络类异常携带），用于区分「参数不被支持」与真实故障。
   final int? statusCode;
@@ -56,7 +75,8 @@ class AppException implements Exception {
 
   @override
   String toString() =>
-      'AppException(${type.name}): $message${detail == null ? '' : ' | $detail'}';
+      'AppException(${type.name}${code == null ? '' : '/$code'}): '
+      '$message${detail == null ? '' : ' | $detail'}';
 }
 
 /// 数据库版本不兼容的原因。
@@ -81,7 +101,21 @@ class DatabaseVersionException extends AppException {
     required this.codeVersion,
     required String message,
     String? detail,
-  }) : super(AppErrorType.database, message, detail: detail);
+  }) : super(
+         AppErrorType.database,
+         message,
+         detail: detail,
+         code: switch (reason) {
+           DatabaseVersionReason.downgrade =>
+             AppErrorMessages.dbVersionDowngrade,
+           DatabaseVersionReason.missingMigration =>
+             AppErrorMessages.dbVersionMissingMigration,
+         },
+         params: <String, Object?>{
+           'file': '$fileVersion',
+           'code': '$codeVersion',
+         },
+       );
 
   final DatabaseVersionReason reason;
 
@@ -99,9 +133,19 @@ class DatabaseVersionException extends AppException {
 
 /// 把任意异常转换为面向用户的提示。
 ///
-/// 只有 [AppException] 的 `message` 允许展示给用户；其余异常一律使用兜底文案，
-/// 原始异常与堆栈只写日志，禁止出现在界面上。
+/// 规则：
+/// 1. 带 [AppException.code] 的异常按**当前语言**取文案（[AppErrorMessages]）；
+/// 2. 没有 code 或没有对应翻译时，退回异常自带的 `message`；
+/// 3. 非 [AppException] 一律使用兜底文案，原始异常与堆栈只写日志。
+///
+/// 这里用 [AppL10n] 而不是 `context.l10n`，是为了让 DAO / 服务层调用方
+/// 也能复用同一套逻辑；`AppL10n` 与界面语言由同一个解析结果同步，
+/// 页面重建时会重新求值。
 String userMessageOf(Object error, {String fallback = '操作失败，请稍后重试'}) {
-  if (error is AppException) return error.message;
+  if (error is AppException) {
+    final localized = AppErrorMessages.resolve(error.code, error.params);
+    if (localized != null) return localized;
+    return error.message;
+  }
   return fallback;
 }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 
 import '../../../core/exceptions/app_exception.dart';
+import '../../../core/localization/app_error_messages.dart';
 import '../../../core/security/ai_outbound_guard.dart';
 import '../../../core/utils/logger_utils.dart';
 import '../data/models/ai_config.dart';
@@ -111,6 +112,8 @@ class OpenAiClient {
       messages,
       userOrigin: userRoleOrigin,
     );
+    // 工具定义里的描述同样属于出站内容；只脱敏描述，保留 name/parameters。
+    final safeTools = AiOutboundGuard.sanitizeToolSchemas(tools);
     if (inspection.findings.isNotEmpty) {
       LoggerUtils.w(
         'AI 出站内容已处理：${AiOutboundGuard.describeFindings(inspection.findings)}',
@@ -124,9 +127,13 @@ class OpenAiClient {
         '内容中包含疑似认证凭证（$kinds），为避免凭证泄露已阻止发送。'
         '请移除相关链接、密钥或私钥后重试。',
         detail: 'outbound blocked: $kinds',
+        code: AppErrorMessages.aiOutboundBlocked,
+        params: <String, Object?>{'kinds': kinds},
       );
     }
     final safeMessages = inspection.messages;
+    // 真实发送与日志都使用脱敏后的定义，避免两处不一致。
+    final outboundTools = safeTools;
 
     final body = <String, dynamic>{
       'model': config.model,
@@ -134,8 +141,10 @@ class OpenAiClient {
       'temperature': config.temperature,
       'max_tokens': config.maxTokens,
       if (useStream) 'stream': true,
-      if (tools != null && tools.isNotEmpty) 'tools': tools,
-      if (tools != null && tools.isNotEmpty) 'tool_choice': 'auto',
+      if (outboundTools != null && outboundTools.isNotEmpty)
+        'tools': outboundTools,
+      if (outboundTools != null && outboundTools.isNotEmpty)
+        'tool_choice': 'auto',
       'response_format': ?responseFormat,
     };
 
@@ -173,7 +182,11 @@ class OpenAiClient {
       rethrow;
     } catch (error, stackTrace) {
       LoggerUtils.e('AI 请求异常', error: error, stackTrace: stackTrace);
-      throw const AppException(AppErrorType.unknown, 'AI 请求失败，请稍后重试');
+      throw const AppException(
+        AppErrorType.unknown,
+        'AI 请求失败，请稍后重试',
+        code: AppErrorMessages.aiFailed,
+      );
     }
   }
 
@@ -241,7 +254,11 @@ class OpenAiClient {
     } else if (data is String) {
       map = jsonDecode(data) as Map<String, dynamic>;
     } else {
-      throw const AppException(AppErrorType.server, 'AI 服务返回了无法识别的数据');
+      throw const AppException(
+        AppErrorType.server,
+        'AI 服务返回了无法识别的数据',
+        code: AppErrorMessages.aiBadResponse,
+      );
     }
 
     final error = map['error'];
@@ -249,12 +266,17 @@ class OpenAiClient {
       throw AppException(
         AppErrorType.server,
         _errorMessage(error) ?? 'AI 服务返回错误',
+        code: AppErrorMessages.aiServerError,
       );
     }
 
     final choices = map['choices'];
     if (choices is! List || choices.isEmpty) {
-      throw const AppException(AppErrorType.server, 'AI 服务未返回有效回复');
+      throw const AppException(
+        AppErrorType.server,
+        'AI 服务未返回有效回复',
+        code: AppErrorMessages.aiNoChoices,
+      );
     }
     final choice = choices.first as Map<String, dynamic>;
     final message = choice['message'] as Map<String, dynamic>?;
@@ -294,7 +316,11 @@ class OpenAiClient {
   ) async {
     final body = response.data;
     if (body is! ResponseBody) {
-      throw const AppException(AppErrorType.server, 'AI 服务未返回数据流');
+      throw const AppException(
+        AppErrorType.server,
+        'AI 服务未返回数据流',
+        code: AppErrorMessages.aiEmptyStream,
+      );
     }
 
     final buffer = StringBuffer();
@@ -325,6 +351,7 @@ class OpenAiClient {
         throw AppException(
           AppErrorType.server,
           _errorMessage(error) ?? 'AI 服务返回错误',
+          code: AppErrorMessages.aiServerError,
         );
       }
 
@@ -410,7 +437,11 @@ class OpenAiClient {
   /// 将 Dio 异常转换为统一的业务异常，并完成敏感信息脱敏。
   AppException mapDioException(DioException error) {
     if (error.type == DioExceptionType.cancel) {
-      return const AppException(AppErrorType.cancelled, '已停止生成');
+      return const AppException(
+        AppErrorType.cancelled,
+        '已停止生成',
+        code: AppErrorMessages.aiCancelled,
+      );
     }
 
     final status = error.response?.statusCode;
@@ -428,6 +459,7 @@ class OpenAiClient {
         'API Key 无效或没有访问权限，请检查配置',
         detail: detail,
         statusCode: status,
+        code: AppErrorMessages.aiKeyInvalid,
       );
     }
     if (status == 402) {
@@ -436,6 +468,7 @@ class OpenAiClient {
         '账户余额不足，请充值后重试',
         detail: detail,
         statusCode: status,
+        code: AppErrorMessages.aiQuotaExhausted,
       );
     }
     if (status == 429) {
@@ -444,6 +477,7 @@ class OpenAiClient {
         '请求过于频繁或额度受限，请稍后再试',
         detail: detail,
         statusCode: status,
+        code: AppErrorMessages.aiRateLimited,
       );
     }
     if (status == 404) {
@@ -452,6 +486,7 @@ class OpenAiClient {
         '接口地址或模型不存在，请检查 Base URL 与模型名称',
         detail: detail,
         statusCode: status,
+        code: AppErrorMessages.aiEndpointNotFound,
       );
     }
     if (status != null && status >= 500) {
@@ -460,6 +495,8 @@ class OpenAiClient {
         'AI 服务暂时不可用（$status），请稍后重试',
         detail: detail,
         statusCode: status,
+        code: AppErrorMessages.aiServerUnavailable,
+        params: <String, Object?>{'status': '$status'},
       );
     }
     if (status != null) {
@@ -468,6 +505,7 @@ class OpenAiClient {
         serverMessage == null ? 'AI 请求失败（$status）' : 'AI 请求失败：$serverMessage',
         detail: detail,
         statusCode: status,
+        code: AppErrorMessages.aiServerError,
       );
     }
 
@@ -475,18 +513,31 @@ class OpenAiClient {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
-        return const AppException(AppErrorType.timeout, 'AI 请求超时，请检查网络或调大超时时间');
+        return const AppException(
+          AppErrorType.timeout,
+          'AI 请求超时，请检查网络或调大超时时间',
+          code: AppErrorMessages.aiTimeout,
+        );
       case DioExceptionType.connectionError:
       case DioExceptionType.badCertificate:
       case DioExceptionType.badResponse:
         return const AppException(
           AppErrorType.network,
           '无法连接到 AI 服务，请检查网络与 Base URL',
+          code: AppErrorMessages.aiNetwork,
         );
       case DioExceptionType.cancel:
-        return const AppException(AppErrorType.cancelled, '已停止生成');
+        return const AppException(
+          AppErrorType.cancelled,
+          '已停止生成',
+          code: AppErrorMessages.aiCancelled,
+        );
       default:
-        return const AppException(AppErrorType.unknown, 'AI 请求失败，请稍后重试');
+        return const AppException(
+          AppErrorType.unknown,
+          'AI 请求失败，请稍后重试',
+          code: AppErrorMessages.aiFailed,
+        );
     }
   }
 }

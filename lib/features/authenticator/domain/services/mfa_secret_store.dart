@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import '../../../../core/exceptions/app_exception.dart';
+import '../../../../core/localization/app_error_messages.dart';
 import '../../../../core/services/secure_storage_service.dart';
 import '../../../../core/utils/logger_utils.dart';
 import 'mfa_lock_service.dart';
@@ -40,6 +43,13 @@ class MfaSecretStore {
   static String rotatedKeyOf(String accountId, DateTime at) =>
       '${legacyKeyOf(accountId)}.r${at.millisecondsSinceEpoch}';
 
+  /// 轮换日志键：记录「上一个密钥引用 + 与之匹配的算法参数」。
+  ///
+  /// 只写引用与参数，**绝不包含密钥内容**，因此不扩大明文密钥的访问范围；
+  /// 仍处于既有 `mfa.*` 命名空间内，不新增存储命名空间。
+  static String rotationJournalKeyOf(String accountId) =>
+      'mfa.rotation.v1.$accountId';
+
   /// 解析引用；空引用回退到历史格式，兼容极端脏数据。
   static String resolveRef(String accountId, String? secretRef) {
     final ref = secretRef?.trim() ?? '';
@@ -60,18 +70,27 @@ class MfaSecretStore {
   ///   续期只能由 [`MfaLockService.touch`] 在真实用户操作时显式触发。
   Future<String> readRef(String secretRef) async {
     if (!_lockService.ensureUnlocked()) {
-      throw const AppException(AppErrorType.unauthorized, '验证器已锁定，请先验证身份');
+      throw const AppException(
+        AppErrorType.unauthorized,
+        '验证器已锁定，请先验证身份',
+        code: AppErrorMessages.mfaLocked,
+      );
     }
     final generation = _lockService.sessionGeneration;
     final value = await _secureStorage.read(secretRef);
     if (!_lockService.isUnlocked ||
         generation != _lockService.sessionGeneration) {
-      throw const AppException(AppErrorType.unauthorized, '验证器已锁定，请先验证身份');
+      throw const AppException(
+        AppErrorType.unauthorized,
+        '验证器已锁定，请先验证身份',
+        code: AppErrorMessages.mfaLocked,
+      );
     }
     if (value == null || value.isEmpty) {
       throw const AppException(
         AppErrorType.unknown,
         '本地密钥缺失，该账号无法生成验证码，请重新录入或从加密备份恢复',
+        code: AppErrorMessages.mfaSecretMissing,
       );
     }
     return value;
@@ -91,6 +110,50 @@ class MfaSecretStore {
   /// 按引用删除密钥。
   Future<void> deleteRef(String secretRef) async {
     await _secureStorage.delete(secretRef);
+  }
+
+  // --------------------------------------------------- 轮换日志（不含密钥）
+
+  /// 写入轮换日志；失败只记录，不阻断轮换主流程。
+  ///
+  /// 日志内容：`previous_ref` 与当时生效的 `algorithm` / `digits` /
+  /// `period_seconds`。作用是在轮换引用丢失时，能够**成套**恢复旧密钥与
+  /// 旧参数，而不是把旧密钥配上新参数（验证码会永久错误）。
+  Future<void> writeRotationJournal(
+    String accountId,
+    Map<String, Object?> journal,
+  ) async {
+    try {
+      await _secureStorage.write(
+        rotationJournalKeyOf(accountId),
+        jsonEncode(journal),
+      );
+    } on Object catch (error) {
+      LoggerUtils.w('写入 MFA 轮换日志失败：$error');
+    }
+  }
+
+  /// 读取轮换日志；不存在或格式损坏时返回 `null`。
+  Future<Map<String, Object?>?> readRotationJournal(String accountId) async {
+    try {
+      final raw = await _secureStorage.read(rotationJournalKeyOf(accountId));
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) return decoded.cast<String, Object?>();
+      return null;
+    } on Object catch (error) {
+      LoggerUtils.w('读取 MFA 轮换日志失败：$error');
+      return null;
+    }
+  }
+
+  /// 删除轮换日志（轮换提交并清理完成后调用）。
+  Future<void> deleteRotationJournal(String accountId) async {
+    try {
+      await _secureStorage.delete(rotationJournalKeyOf(accountId));
+    } on Object catch (error) {
+      LoggerUtils.w('清理 MFA 轮换日志失败：$error');
+    }
   }
 
   // ------------------------------------------------------- 兼容旧调用点

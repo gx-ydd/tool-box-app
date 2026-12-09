@@ -5,14 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/providers/app_providers.dart';
 import '../../../../app/theme/app_theme.dart';
-import '../../../../core/constants/app_strings.dart';
 import '../../../../core/exceptions/app_exception.dart';
+import '../../../../core/localization/l10n_context.dart';
 import '../../../../core/services/notification_service.dart';
 import '../../../../core/utils/date_time_utils.dart';
 import '../../../../core/utils/logger_utils.dart';
 import '../../../../core/utils/platform_utils.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../../../../core/widgets/app_states.dart';
+import '../../../../l10n/generated/app_localizations.dart';
 import '../../../tasks/data/models/task_instance.dart';
 import '../../../tasks/presentation/providers/task_list_providers.dart';
 import '../providers/notification_health_provider.dart';
@@ -99,10 +100,10 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('提醒健康检查'),
+        title: Text(context.l10n.notifHealthTitle),
         actions: <Widget>[
           IconButton(
-            tooltip: '刷新',
+            tooltip: context.l10n.notifHealthRefreshTip,
             onPressed: _refresh,
             icon: const Icon(Icons.refresh_rounded),
           ),
@@ -110,9 +111,12 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
         ],
       ),
       body: healthAsync.when(
-        loading: () => const LoadingView(message: '正在检查提醒状态…'),
+        loading: () => LoadingView(message: context.l10n.notifHealthLoading),
         error: (error, stackTrace) => ErrorState(
-          message: userMessageOf(error, fallback: '检查失败，请稍后重试'),
+          message: userMessageOf(
+            error,
+            fallback: context.l10n.notifHealthLoadFailed,
+          ),
           onRetry: _refresh,
         ),
         data: (data) => _HealthBody(
@@ -152,7 +156,11 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
     _refresh();
 
     if (result == null) {
-      showAppSnack(context, '申请失败：未获得系统返回结果，请重试或手动前往系统设置开启', isError: true);
+      showAppSnack(
+        context,
+        context.l10n.notifHealthRequestNoResult,
+        isError: true,
+      );
       return;
     }
 
@@ -190,6 +198,7 @@ class _HealthBody extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     final permission = health.permission;
 
     return ListView(
@@ -201,22 +210,24 @@ class _HealthBody extends ConsumerWidget {
       ),
       children: <Widget>[
         _Section(
-          title: '权限与系统限制',
+          title: l10n.notifSectionPermission,
           children: <Widget>[
             _InfoRow(
-              label: '通知权限',
+              label: l10n.notifPermissionLabel,
               value: permission.platformSupported
                   ? (permission.checkFailed
-                        ? '检查失败，请重试'
-                        : (permission.granted ? '已开启' : '未开启'))
-                  : '当前平台不支持本地通知',
+                        ? l10n.notifPermissionCheckFailed
+                        : (permission.granted
+                              ? l10n.notifPermissionOn
+                              : l10n.notifPermissionOff))
+                  : l10n.notifPermissionPlatformUnsupported,
               highlight: permission.checkFailed || !permission.granted
                   ? theme.colorScheme.error
                   : null,
             ),
             _InfoRow(
-              label: '精确闹钟',
-              value: _exactAlarmText(permission),
+              label: l10n.notifExactAlarmLabel,
+              value: _exactAlarmText(permission, l10n),
               highlight:
                   PlatformUtils.isAndroid &&
                       !permission.exactAlarmAllowed &&
@@ -225,25 +236,30 @@ class _HealthBody extends ConsumerWidget {
                   : null,
             ),
             _InfoRow(
-              label: '电池优化',
-              value: _batteryText(health.ignoringBatteryOptimizations),
+              label: l10n.notifBatteryLabel,
+              value: _batteryText(health.ignoringBatteryOptimizations, l10n),
               highlight: health.ignoringBatteryOptimizations == false
                   ? theme.colorScheme.tertiary
                   : null,
             ),
             _InfoRow(
-              label: '后台限制',
-              value: _backgroundText(health.backgroundRestricted),
+              label: l10n.notifBackgroundLabel,
+              value: _backgroundText(health.backgroundRestricted, l10n),
               highlight: health.backgroundRestricted == true
                   ? theme.colorScheme.tertiary
                   : null,
             ),
-            _InfoRow(label: '设备时区', value: health.timezone),
+            _InfoRow(label: l10n.notifTimezoneLabel, value: health.timezone),
             if (health.androidLabel != null)
-              _InfoRow(label: '系统版本', value: health.androidLabel!),
+              _InfoRow(
+                label: l10n.notifSystemVersionLabel,
+                value: health.androidLabel!,
+              ),
             _InfoRow(
-              label: '通知服务',
-              value: health.serviceInitialized ? '已初始化' : '未初始化（提醒不可用）',
+              label: l10n.notifServiceLabel,
+              value: health.serviceInitialized
+                  ? l10n.notifServiceReady
+                  : l10n.notifServiceNotReady,
               highlight: health.serviceInitialized
                   ? null
                   : theme.colorScheme.error,
@@ -252,39 +268,53 @@ class _HealthBody extends ConsumerWidget {
         ),
         const SizedBox(height: AppSpacing.md),
         _Section(
-          title: '调度概览',
+          title: l10n.notifSectionSchedule,
           children: <Widget>[
-            _InfoRow(label: '待提醒任务', value: '${health.openTasks} 条未处理'),
             _InfoRow(
-              label: '已注册通知',
-              value: '${health.registered} 条（仅代表已注册，不代表已送达）',
+              label: l10n.notifOpenTasksLabel,
+              value: l10n.notifOpenTasksCount(health.openTasks),
             ),
-            _InfoRow(label: '等待调度', value: '${health.waiting} 条'),
-            _InfoRow(label: '降级提醒', value: '${health.deferred} 条（非精确）'),
             _InfoRow(
-              label: '调度失败',
-              value: '${health.failed} 条',
+              label: l10n.notifRegisteredLabel,
+              value: l10n.notifRegisteredCount(health.registered),
+            ),
+            _InfoRow(
+              label: l10n.notifWaitingLabel,
+              value: l10n.notifCountPlain(health.waiting),
+            ),
+            _InfoRow(
+              label: l10n.notifDeferredLabel,
+              value: l10n.notifDeferredCount(health.deferred),
+            ),
+            _InfoRow(
+              label: l10n.notifFailedLabel,
+              value: l10n.notifCountPlain(health.failed),
               highlight: health.failed > 0 ? theme.colorScheme.error : null,
             ),
             _InfoRow(
-              label: '最近同步',
+              label: l10n.notifLastSyncLabel,
               value: health.lastReconcileAt == null
-                  ? '尚未同步'
+                  ? l10n.notifNeverSynced
                   : DateTimeUtils.formatDateTime(
                       health.lastReconcileAt!.toLocal(),
                     ),
             ),
             if (health.lastReconcileSummary != null)
-              _InfoRow(label: '同步结果', value: health.lastReconcileSummary!),
+              _InfoRow(
+                label: l10n.notifSyncResultLabel,
+                value: health.lastReconcileSummary!,
+              ),
             _InfoRow(
-              label: '下一次提醒',
-              value: describeNextReminder(health.nextReminderAt),
+              label: l10n.notifNextReminderLabel,
+              value:
+                  describeNextReminder(health.nextReminderAt) ??
+                  l10n.notifNoNextReminder,
             ),
           ],
         ),
         const SizedBox(height: AppSpacing.md),
         _Section(
-          title: '可执行操作',
+          title: l10n.notifSectionActions,
           children: <Widget>[
             Wrap(
               spacing: AppSpacing.sm,
@@ -292,7 +322,7 @@ class _HealthBody extends ConsumerWidget {
               children: <Widget>[
                 FilledButton.tonal(
                   onPressed: () => _requestPermission(context, ref),
-                  child: const Text('申请通知权限'),
+                  child: Text(l10n.notifRequestPermission),
                 ),
                 if (PlatformUtils.isAndroid)
                   _ExactAlarmAction(
@@ -304,30 +334,31 @@ class _HealthBody extends ConsumerWidget {
                 if (PlatformUtils.isAndroid)
                   OutlinedButton(
                     onPressed: () => _requestBattery(context, ref),
-                    child: const Text('电池优化白名单'),
+                    child: Text(l10n.notifBatteryWhitelist),
                   ),
                 OutlinedButton(
                   onPressed: () => _openSettings(context, ref),
-                  child: const Text('打开通知设置'),
+                  child: Text(l10n.notifOpenSettings),
                 ),
                 OutlinedButton(
                   onPressed: () => _sendTest(context, ref),
-                  child: const Text('发送测试通知'),
+                  child: Text(l10n.notifSendTest),
                 ),
                 FilledButton(
                   onPressed: () => _repair(context, ref),
-                  child: const Text('立即修复通知'),
+                  child: Text(l10n.notifRepairNow),
                 ),
                 OutlinedButton(
                   onPressed: () => _showFailures(context, health.failures),
-                  child: Text('调度异常记录（${health.failures.length}）'),
+                  child: Text(
+                    l10n.notifFailureLogCount(health.failures.length),
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: AppSpacing.sm),
             Text(
-              '通知权限与精确闹钟是两回事：前者控制能否发通知，'
-              '后者决定提醒能否准点。Android 12 以下不需要精确闹钟授权。',
+              l10n.notifPermissionVsExactHint,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -349,10 +380,7 @@ class _HealthBody extends ConsumerWidget {
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
                   child: Text(
-                    '「已注册」只表示通知已交给系统调度，不能证明一定送达。'
-                    'Android 强制停止应用、厂商后台清理、关闭通知权限或撤销精确闹钟权限后，'
-                    '提醒可能延迟或不送达；iOS 长期不打开 App 时，待调度通知上限为 64 条，'
-                    '本应用保留最近 60 条并采用滚动调度。',
+                    l10n.notifRegisteredDisclaimer,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                       height: 1.5,
@@ -367,24 +395,29 @@ class _HealthBody extends ConsumerWidget {
     );
   }
 
-  String _exactAlarmText(NotificationPermissionStatus permission) {
-    if (!PlatformUtils.isAndroid) return 'iOS 使用系统通知，无需该权限';
-    if (permission.checkFailed) return '检查失败，请重试';
+  String _exactAlarmText(
+    NotificationPermissionStatus permission,
+    AppLocalizations l10n,
+  ) {
+    if (!PlatformUtils.isAndroid) return l10n.notifExactAlarmIos;
+    if (permission.checkFailed) return l10n.notifPermissionCheckFailed;
     final sdk = health.androidSdkInt;
-    if (sdk != null && sdk < 31) return '当前系统无需额外授权';
-    if (permission.exactAlarmAllowed) return '已授权';
-    return '未授权，提醒可能延后';
+    if (sdk != null && sdk < 31) return l10n.notifExactAlarmSdkOld;
+    if (permission.exactAlarmAllowed) return l10n.notifExactAlarmGranted;
+    return l10n.notifExactAlarmNotGranted;
   }
 
-  String _batteryText(bool? value) {
-    if (!PlatformUtils.isAndroid) return '未知（iOS 无对应设置）';
-    if (value == null) return '未知（当前机型无法检测）';
-    return value ? '已忽略电池优化' : '受电池优化限制，可能延后提醒';
+  String _batteryText(bool? value, AppLocalizations l10n) {
+    if (!PlatformUtils.isAndroid) return l10n.notifBatteryIosUnknown;
+    if (value == null) return l10n.notifBatteryUnknown;
+    return value ? l10n.notifBatteryIgnored : l10n.notifBatteryRestricted;
   }
 
-  String _backgroundText(bool? value) {
-    if (value == null) return '未知（厂商后台策略无法通过系统接口检测）';
-    return value ? '系统限制了后台运行' : '未限制';
+  String _backgroundText(bool? value, AppLocalizations l10n) {
+    if (value == null) return l10n.notifBackgroundUnknown;
+    return value
+        ? l10n.notifBackgroundRestricted
+        : l10n.notifBackgroundUnrestricted;
   }
 
   Future<void> _requestPermission(BuildContext context, WidgetRef ref) async {
@@ -395,7 +428,9 @@ class _HealthBody extends ConsumerWidget {
     ref.invalidate(notificationHealthProvider);
     showAppSnack(
       context,
-      granted ? '通知权限已开启' : '未获得通知权限，请在系统设置中手动开启',
+      granted
+          ? context.l10n.notifPermissionGrantedToast
+          : context.l10n.notifPermissionDeniedToast,
       isError: !granted,
     );
   }
@@ -408,7 +443,9 @@ class _HealthBody extends ConsumerWidget {
     ref.invalidate(notificationHealthProvider);
     showAppSnack(
       context,
-      ok ? '已跳转电池优化设置' : '当前设备不支持自动跳转，请手动在系统设置中允许后台运行',
+      ok
+          ? context.l10n.notifBatterySettingsOpenedToast
+          : context.l10n.notifBatterySettingsManualToast,
       isError: !ok,
     );
   }
@@ -421,7 +458,7 @@ class _HealthBody extends ConsumerWidget {
     if (!ok) {
       showAppSnack(
         context,
-        '无法自动打开设置，请手动进入「系统设置 → 通知 → ${AppStrings.appName}」',
+        context.l10n.notifOpenSettingsFailed(context.l10n.appName),
         isError: true,
       );
     }
@@ -431,7 +468,7 @@ class _HealthBody extends ConsumerWidget {
     try {
       await ref.read(notificationServiceProvider).showTestNotification();
       if (!context.mounted) return;
-      showAppSnack(context, '测试通知已发送，若未看到请检查通知权限与免打扰设置');
+      showAppSnack(context, context.l10n.notifTestSentToast);
     } on AppException catch (error) {
       if (!context.mounted) return;
       showAppSnack(context, error.message, isError: true);
@@ -449,15 +486,15 @@ class _HealthBody extends ConsumerWidget {
       showAppSnack(
         context,
         result.hasFailure
-            ? '修复完成，仍有 ${result.failed} 条失败'
-            : '通知已校准：${result.summary}',
+            ? context.l10n.notifRepairPartial(result.failed)
+            : context.l10n.notifRepaired(result.summary),
         isError: result.hasFailure,
       );
     } on Object catch (error) {
       if (!context.mounted) return;
       showAppSnack(
         context,
-        userMessageOf(error, fallback: '修复失败，请稍后重试'),
+        userMessageOf(error, fallback: context.l10n.notifRepairFailed),
         isError: true,
       );
     }
@@ -469,53 +506,61 @@ class _HealthBody extends ConsumerWidget {
   ) async {
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('调度异常记录'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: failures.isEmpty
-              ? const Text('暂无调度失败记录')
-              : ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: failures.length,
-                  separatorBuilder: (context, index) =>
-                      const SizedBox(height: AppSpacing.sm),
-                  itemBuilder: (context, index) {
-                    final item = failures[index];
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          item.titleSnapshot,
-                          style: Theme.of(dialogContext).textTheme.bodyMedium,
-                        ),
-                        Text(
-                          '提醒 ${DateTimeUtils.formatDateTime(item.reminderAt.toLocal())}'
-                          ' · 失败 ${item.notificationRetryCount} 次',
-                          style: Theme.of(dialogContext).textTheme.bodySmall,
-                        ),
-                        if (item.notificationError != null)
+      builder: (dialogContext) {
+        final l10n = dialogContext.l10n;
+        return AlertDialog(
+          title: Text(l10n.notifFailureLogTitle),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: failures.isEmpty
+                ? Text(l10n.notifNoFailures)
+                : ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: failures.length,
+                    separatorBuilder: (context, index) =>
+                        const SizedBox(height: AppSpacing.sm),
+                    itemBuilder: (context, index) {
+                      final item = failures[index];
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
                           Text(
-                            item.notificationError!,
-                            style: Theme.of(dialogContext).textTheme.bodySmall
-                                ?.copyWith(
-                                  color: Theme.of(
-                                    dialogContext,
-                                  ).colorScheme.error,
-                                ),
+                            item.titleSnapshot,
+                            style: Theme.of(dialogContext).textTheme.bodyMedium,
                           ),
-                      ],
-                    );
-                  },
-                ),
-        ),
-        actions: <Widget>[
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text(AppStrings.close),
+                          Text(
+                            l10n.notifFailureLine(
+                              DateTimeUtils.formatDateTime(
+                                item.reminderAt.toLocal(),
+                              ),
+                              item.notificationRetryCount,
+                            ),
+                            style: Theme.of(dialogContext).textTheme.bodySmall,
+                          ),
+                          if (item.notificationError != null)
+                            Text(
+                              item.notificationError!,
+                              style: Theme.of(dialogContext).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      dialogContext,
+                                    ).colorScheme.error,
+                                  ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
           ),
-        ],
-      ),
+          actions: <Widget>[
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              style: AppTheme.horizontalButtonStyle(),
+              child: Text(l10n.commonClose),
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -539,34 +584,41 @@ class _ExactAlarmAction extends StatelessWidget {
     final permission = health.permission;
     final sdk = health.androidSdkInt;
 
+    final l10n = context.l10n;
     if (sdk != null && sdk < 31) {
-      return const OutlinedButton(onPressed: null, child: Text('当前系统无需额外授权'));
+      return OutlinedButton(
+        onPressed: null,
+        child: Text(l10n.notifExactAlarmSdkOld),
+      );
     }
     if (permission.checkFailed) {
       return OutlinedButton(
         onPressed: onRetryCheck,
-        child: const Text('重试权限检查'),
+        child: Text(l10n.notifRetryPermissionCheck),
       );
     }
     if (permission.exactAlarmAllowed) {
-      return const OutlinedButton(onPressed: null, child: Text('精确闹钟已授权'));
+      return OutlinedButton(
+        onPressed: null,
+        child: Text(l10n.notifExactAlarmGrantedButton),
+      );
     }
     return FilledButton.tonal(
       onPressed: requesting ? null : onRequest,
       child: requesting
-          ? const Row(
+          ? Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                SizedBox(
+                const SizedBox(
                   width: 14,
                   height: 14,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
-                SizedBox(width: AppSpacing.sm),
-                Text('正在打开系统设置…'),
+                const SizedBox(width: AppSpacing.sm),
+                Text(l10n.notifOpeningSettings),
               ],
             )
-          : const Text('申请闹钟授权'),
+          : Text(l10n.notifRequestAlarmPermission),
     );
   }
 }

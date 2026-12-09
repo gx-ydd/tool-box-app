@@ -3,7 +3,7 @@
   "appName": "ToolBox",
   "appSlogan": "Order in work, method in life.",
   "appDescription": "ToolBox is a local-first personal utility suite that brings task management, a knowledge base, IT asset tracking, security verification and developer/network tools together in one app.",
-  "appVersionName": "V3.4.0 Application identity and internationalization",
+  "appVersionName": "V3.4.1 Security hardening and i18n completion",
   "commonOk": "OK",
   "commonCancel": "Cancel",
   "commonSave": "Save",
@@ -455,5 +455,325 @@
   "stopRepeatConfirm": "New occurrences will no longer be created. Existing pending tasks can still be handled.",
   "snoozeDescription": "Snoozing only affects this reminder; the repeat rule stays unchanged.",
   "commonSnooze": "Snooze",
-  "taskCompleted": "Marked as completed"
+  "taskCompleted": "Marked as completed",
+
+  "notifChannelName": "ToolBox reminders",
+  "notifChannelDescription": "Scheduled reminders for tasks and recurring checks",
+  "notifActionComplete": "Mark done",
+  "notifActionSnooze": "Remind later",
+  "notifActionOpen": "View task",
+  "notifTestTitle": "Test reminder",
+  "notifTestBody": "If you can see this notification, the local notification channel and permission are working.",
+  "notifOverdueTitle": "{count} tasks are overdue",
+  "@notifOverdueTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notifOverdueBody": "Open the app to review and handle them. To avoid noise, overdue reminders are bundled into a single notification.",
+  "notifPlannedAt": "Scheduled: {time}",
+  "@notifPlannedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "notifReconcileSummary": "Registered {registered} · deferred {deferred} · cleaned {cancelled} · expired {expired} · waiting {waiting} · failed {failed}",
+  "@notifReconcileSummary": {
+    "placeholders": {
+      "registered": {
+        "type": "int"
+      },
+      "deferred": {
+        "type": "int"
+      },
+      "cancelled": {
+        "type": "int"
+      },
+      "expired": {
+        "type": "int"
+      },
+      "waiting": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+
+  "notifHealthTitle": "Reminder health check",
+  "notifHealthRefreshTip": "Refresh",
+  "notifHealthLoading": "Checking reminder status…",
+  "notifHealthLoadFailed": "Check failed, please try again later",
+  "notifHealthRequestNoResult": "Request failed: no result from the system. Try again or enable it manually in system settings",
+  "notifSectionPermission": "Permissions and system limits",
+  "notifSectionSchedule": "Scheduling overview",
+  "notifSectionActions": "Available actions",
+  "notifPermissionLabel": "Notification permission",
+  "notifPermissionCheckFailed": "Check failed, retry",
+  "notifPermissionOn": "On",
+  "notifPermissionOff": "Off",
+  "notifPermissionPlatformUnsupported": "Local notifications are not supported on this platform",
+  "notifExactAlarmLabel": "Exact alarms",
+  "notifExactAlarmIos": "iOS uses system notifications and needs no extra permission",
+  "notifExactAlarmSdkOld": "This system needs no extra permission",
+  "notifExactAlarmGranted": "Granted",
+  "notifExactAlarmNotGranted": "Not granted, reminders may be delayed",
+  "notifBatteryLabel": "Battery optimization",
+  "notifBatteryIosUnknown": "Unknown (no such setting on iOS)",
+  "notifBatteryUnknown": "Unknown (cannot be detected on this device)",
+  "notifBatteryIgnored": "Exempt from battery optimization",
+  "notifBatteryRestricted": "Restricted by battery optimization, reminders may be delayed",
+  "notifBackgroundLabel": "Background restrictions",
+  "notifBackgroundUnknown": "Unknown (vendor background policy is not exposed by the system)",
+  "notifBackgroundRestricted": "The system restricts background activity",
+  "notifBackgroundUnrestricted": "Not restricted",
+  "notifTimezoneLabel": "Device time zone",
+  "notifSystemVersionLabel": "System version",
+  "notifServiceLabel": "Notification service",
+  "notifServiceReady": "Initialized",
+  "notifServiceNotReady": "Not initialized (reminders unavailable)",
+  "notifOpenTasksLabel": "Unhandled tasks",
+  "notifRegisteredLabel": "Registered notifications",
+  "notifWaitingLabel": "Waiting to be scheduled",
+  "notifDeferredLabel": "Deferred reminders",
+  "notifFailedLabel": "Scheduling failures",
+  "notifOpenTasksCount": "{count} unhandled",
+  "@notifOpenTasksCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notifRegisteredCount": "{count} (registered only, not proof of delivery)",
+  "@notifRegisteredCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notifCountPlain": "{count}",
+  "@notifCountPlain": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notifDeferredCount": "{count} (inexact)",
+  "@notifDeferredCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notifLastSyncLabel": "Last sync",
+  "notifNeverSynced": "Not synced yet",
+  "notifSyncResultLabel": "Sync result",
+  "notifNextReminderLabel": "Next reminder",
+  "notifNoNextReminder": "No reminder scheduled",
+  "notifRequestPermission": "Request notification permission",
+  "notifBatteryWhitelist": "Battery optimization whitelist",
+  "notifOpenSettings": "Open notification settings",
+  "notifSendTest": "Send test notification",
+  "notifRepairNow": "Repair now",
+  "notifFailureLogCount": "Scheduling failures ({count})",
+  "@notifFailureLogCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notifPermissionVsExactHint": "Notification permission and exact alarms are different: the former controls whether notifications can be posted, the latter decides whether they arrive on time. Android 12 and below need no exact alarm permission.",
+  "notifRegisteredDisclaimer": "\"Registered\" only means the notification has been handed to the system; it is not proof of delivery. After a force stop, vendor background cleanup, revoked notification permission or a revoked exact alarm permission, reminders may be delayed or never delivered. On iOS the pending notification limit is 64 when the app has not been opened for a long time, so this app keeps the nearest 60 and schedules them on a rolling basis.",
+  "notifPermissionGrantedToast": "Notification permission enabled",
+  "notifPermissionDeniedToast": "Notification permission not granted, please enable it manually in system settings",
+  "notifBatterySettingsOpenedToast": "Opened battery optimization settings",
+  "notifBatterySettingsManualToast": "This device cannot open it automatically, please allow background activity manually in system settings",
+  "notifOpenSettingsFailed": "Cannot open settings automatically. Go to System settings → Notifications → {app}",
+  "@notifOpenSettingsFailed": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "notifTestSentToast": "Test notification sent. If you do not see it, check notification permission and Do Not Disturb",
+  "notifRepairPartial": "Repair finished, {failed} still failing",
+  "@notifRepairPartial": {
+    "placeholders": {
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "notifRepaired": "Notifications recalibrated: {summary}",
+  "@notifRepaired": {
+    "placeholders": {
+      "summary": {
+        "type": "String"
+      }
+    }
+  },
+  "notifRepairFailed": "Repair failed, please try again later",
+  "notifFailureLogTitle": "Scheduling failures",
+  "notifNoFailures": "No scheduling failures recorded",
+  "notifFailureLine": "Reminder {time} · failed {count} times",
+  "@notifFailureLine": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notifRetryPermissionCheck": "Retry permission check",
+  "notifExactAlarmGrantedButton": "Exact alarms granted",
+  "notifOpeningSettings": "Opening system settings…",
+  "notifRequestAlarmPermission": "Request exact alarm permission",
+  "notifExactAlarmNoNeedPlatform": "This platform needs no exact alarm permission",
+  "notifExactAlarmNoNeedSdk": "This system (Android 12 or below) needs no extra permission",
+  "notifExactAlarmAlreadyOn": "Exact alarm permission is already enabled",
+  "notifExactAlarmJustOn": "Exact alarm permission enabled, recalibrating reminders",
+  "notifExactAlarmStillOff": "Exact alarm permission is still off, so reminders may be delayed. Tap again, or enable it in system settings",
+  "notifExactAlarmOpenedSettings": "The system permission page is open; it refreshes automatically when you return. If it still reports as off, check it manually in system settings",
+  "notifExactAlarmAppDetails": "The app details page is open. Allow \"Alarms & reminders\" manually; the path may differ between vendors",
+  "notifExactAlarmUnavailable": "Cannot open the system permission page. Go to Settings → Apps → ToolBox → Permissions and allow alarms & reminders",
+  "notifInitFailed": "Notification service failed to initialize; reminders may not work",
+  "notifScheduleFailed": "Failed to register the reminder, please check notification permission",
+  "notifTimePassed": "The reminder time has passed, cannot register a notification",
+  "notifTestFailed": "Failed to send the test notification, please check notification permission",
+  "notifErrorExactAlarmDegraded": "Exact alarm permission is missing, the system may deliver the reminder late",
+
+  "mfaBackupTitle": "Encrypted backup and restore",
+  "mfaBackupIntro": "The authenticator backup is fully independent from the regular data backup. The file is encrypted with AES-256-GCM and the password is held by you only; this app never stores it, and a lost password cannot be recovered. Export a fresh backup after switching devices.",
+  "mfaBackupExportSection": "Export encrypted backup",
+  "mfaBackupPasswordLabel": "Backup password",
+  "mfaBackupPasswordHint": "At least 8 characters, mixing upper and lower case, digits and symbols",
+  "mfaBackupPasswordConfirmLabel": "Repeat password",
+  "mfaBackupExportAction": "Export encrypted backup",
+  "mfaBackupPasswordTooShort": "The backup password must be at least 8 characters",
+  "mfaBackupPasswordMismatch": "The two passwords do not match",
+  "mfaBackupConfirmExportTitle": "Export authenticator backup",
+  "mfaBackupConfirmExportMessage": "The backup file contains your MFA secrets. Anyone who has this file and the password can generate verification codes. A lost password cannot be recovered and this app does not store it.",
+  "mfaBackupConfirmExportAction": "I understand, export",
+  "mfaBackupExportedToast": "Backup exported",
+  "mfaBackupExportedTitle": "The backup file has been saved to the app's private directory",
+  "mfaBackupCopyPath": "Copy path",
+  "mfaBackupPathCopied": "Path copied",
+  "mfaBackupTransferHint": "Move the file to a safe place (such as an encrypted USB drive) and delete the extra copies on this device.",
+  "mfaBackupImportSection": "Restore from backup",
+  "mfaBackupPickFile": "Choose backup file",
+  "mfaBackupPickFileDialog": "Choose authenticator backup file",
+  "mfaBackupFileInfoTitle": "File information",
+  "mfaBackupFormatVersion": "Format version",
+  "mfaBackupAppVersion": "App version",
+  "mfaBackupCreatedAt": "Created at",
+  "mfaBackupAccountCount": "Accounts",
+  "mfaBackupFileSize": "File size",
+  "mfaBackupPasswordRequired": "Please enter the backup password",
+  "mfaBackupDecryptAction": "Decrypt and restore",
+  "mfaBackupImportDoneTitle": "Restore finished",
+  "mfaBackupImportDoneAction": "Got it",
+  "mfaBackupVerifyToExport": "Verify your identity to export the authenticator backup",
+  "mfaBackupVerifyToImport": "Verify your identity to restore the authenticator backup",
+  "commonListSeparator": ", ",
+  "errAiOutboundBlocked": "The content contains what looks like an authentication credential ({kinds}). Sending has been blocked to avoid leaking it. Please remove the link, key or private key and try again.",
+  "@errAiOutboundBlocked": {
+    "placeholders": {
+      "kinds": {
+        "type": "String"
+      }
+    }
+  },
+  "errAiKeyInvalid": "The API key is invalid or has no access, please check the configuration",
+  "errAiQuotaExhausted": "Insufficient balance, please top up and try again",
+  "errAiRateLimited": "Too many requests or the quota is limited, please try again later",
+  "errAiEndpointNotFound": "The endpoint or model does not exist, please check the base URL and model name",
+  "errAiServerUnavailable": "The AI service is temporarily unavailable ({status}), please try again later",
+  "@errAiServerUnavailable": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "errAiServerError": "The AI service returned an error",
+  "errAiTimeout": "The AI request timed out, please check the network or increase the timeout",
+  "errAiNetwork": "Cannot reach the AI service, please check the network and base URL",
+  "errAiCancelled": "Generation stopped",
+  "errAiFailed": "AI request failed, please try again later",
+  "errAiBadResponse": "The AI service returned unrecognizable data",
+  "errAiNoChoices": "The AI service did not return a valid reply",
+  "errAiEmptyStream": "The AI service did not return a data stream",
+  "errAiNoReply": "The AI did not produce a reply after several queries, please rephrase and try again",
+  "errAiStreamNotSupported": "The AI service does not support streaming",
+  "errDbVersionDowngrade": "The local database version (v{file}) is newer than this app (v{code}). Install the newer version to open it; existing data is kept as is.",
+  "@errDbVersionDowngrade": {
+    "placeholders": {
+      "file": {
+        "type": "String"
+      },
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "errDbVersionMissingMigration": "Cannot upgrade the local database from v{file} to v{code} because a migration is missing. Existing data is kept as is.",
+  "@errDbVersionMissingMigration": {
+    "placeholders": {
+      "file": {
+        "type": "String"
+      },
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "errMfaLocked": "The authenticator is locked, please verify your identity first",
+  "errMfaSecretMissing": "The local secret is missing, so this account cannot generate codes. Re-enter it or restore from an encrypted backup",
+  "errMfaExportNeedsReauth": "Exporting all secrets is a high-risk operation, please verify your identity again",
+  "errMfaExportSessionExpired": "Identity verification expired during export, please verify again and retry",
+  "mfaImportRestored": "Restored {count} accounts",
+  "@mfaImportRestored": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mfaImportSkipped": "skipped {count} duplicates",
+  "@mfaImportSkipped": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mfaImportFailed": "{count} failed",
+  "@mfaImportFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mfaImportFavorites": "{count} favorites not applied",
+  "@mfaImportFavorites": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

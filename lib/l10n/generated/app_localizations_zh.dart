@@ -19,7 +19,7 @@ class AppLocalizationsZh extends AppLocalizations {
       '工具匣是一款本地优先的个人智能工具集合，集待办管理、知识库、IT 资产、安全验证、开发运维及实用工具于一体。';
 
   @override
-  String get appVersionName => 'V3.4.0 应用标识调整及国际化';
+  String get appVersionName => 'V3.4.1 安全加固与国际化补全';
 
   @override
   String get commonOk => '确定';
@@ -998,4 +998,517 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get taskCompleted => '已标记为完成';
+
+  @override
+  String get notifChannelName => '工具匣提醒';
+
+  @override
+  String get notifChannelDescription => '待办与周期任务的定时提醒通知';
+
+  @override
+  String get notifActionComplete => '已处理';
+
+  @override
+  String get notifActionSnooze => '稍后提醒';
+
+  @override
+  String get notifActionOpen => '查看任务';
+
+  @override
+  String get notifTestTitle => '测试提醒';
+
+  @override
+  String get notifTestBody => '如果你看到这条通知，说明本地通知渠道与权限正常。';
+
+  @override
+  String notifOverdueTitle(int count) {
+    return '有 $count 个待办已逾期';
+  }
+
+  @override
+  String get notifOverdueBody => '打开应用查看并处理。为避免打扰，逾期提醒仅汇总发送一次。';
+
+  @override
+  String notifPlannedAt(String time) {
+    return '计划时间：$time';
+  }
+
+  @override
+  String notifReconcileSummary(
+    int registered,
+    int deferred,
+    int cancelled,
+    int expired,
+    int waiting,
+    int failed,
+  ) {
+    return '注册 $registered · 降级 $deferred · 清理 $cancelled · 逾期 $expired · 等待 $waiting · 失败 $failed';
+  }
+
+  @override
+  String get notifHealthTitle => '提醒健康检查';
+
+  @override
+  String get notifHealthRefreshTip => '刷新';
+
+  @override
+  String get notifHealthLoading => '正在检查提醒状态…';
+
+  @override
+  String get notifHealthLoadFailed => '检查失败，请稍后重试';
+
+  @override
+  String get notifHealthRequestNoResult => '申请失败：未获得系统返回结果，请重试或手动前往系统设置开启';
+
+  @override
+  String get notifSectionPermission => '权限与系统限制';
+
+  @override
+  String get notifSectionSchedule => '调度概览';
+
+  @override
+  String get notifSectionActions => '可执行操作';
+
+  @override
+  String get notifPermissionLabel => '通知权限';
+
+  @override
+  String get notifPermissionCheckFailed => '检查失败，请重试';
+
+  @override
+  String get notifPermissionOn => '已开启';
+
+  @override
+  String get notifPermissionOff => '未开启';
+
+  @override
+  String get notifPermissionPlatformUnsupported => '当前平台不支持本地通知';
+
+  @override
+  String get notifExactAlarmLabel => '精确闹钟';
+
+  @override
+  String get notifExactAlarmIos => 'iOS 使用系统通知，无需该权限';
+
+  @override
+  String get notifExactAlarmSdkOld => '当前系统无需额外授权';
+
+  @override
+  String get notifExactAlarmGranted => '已授权';
+
+  @override
+  String get notifExactAlarmNotGranted => '未授权，提醒可能延后';
+
+  @override
+  String get notifBatteryLabel => '电池优化';
+
+  @override
+  String get notifBatteryIosUnknown => '未知（iOS 无对应设置）';
+
+  @override
+  String get notifBatteryUnknown => '未知（当前机型无法检测）';
+
+  @override
+  String get notifBatteryIgnored => '已忽略电池优化';
+
+  @override
+  String get notifBatteryRestricted => '受电池优化限制，可能延后提醒';
+
+  @override
+  String get notifBackgroundLabel => '后台限制';
+
+  @override
+  String get notifBackgroundUnknown => '未知（厂商后台策略无法通过系统接口检测）';
+
+  @override
+  String get notifBackgroundRestricted => '系统限制了后台运行';
+
+  @override
+  String get notifBackgroundUnrestricted => '未限制';
+
+  @override
+  String get notifTimezoneLabel => '设备时区';
+
+  @override
+  String get notifSystemVersionLabel => '系统版本';
+
+  @override
+  String get notifServiceLabel => '通知服务';
+
+  @override
+  String get notifServiceReady => '已初始化';
+
+  @override
+  String get notifServiceNotReady => '未初始化（提醒不可用）';
+
+  @override
+  String get notifOpenTasksLabel => '待提醒任务';
+
+  @override
+  String get notifRegisteredLabel => '已注册通知';
+
+  @override
+  String get notifWaitingLabel => '等待调度';
+
+  @override
+  String get notifDeferredLabel => '降级提醒';
+
+  @override
+  String get notifFailedLabel => '调度失败';
+
+  @override
+  String notifOpenTasksCount(int count) {
+    return '$count 条未处理';
+  }
+
+  @override
+  String notifRegisteredCount(int count) {
+    return '$count 条（仅代表已注册，不代表已送达）';
+  }
+
+  @override
+  String notifCountPlain(int count) {
+    return '$count 条';
+  }
+
+  @override
+  String notifDeferredCount(int count) {
+    return '$count 条（非精确）';
+  }
+
+  @override
+  String get notifLastSyncLabel => '最近同步';
+
+  @override
+  String get notifNeverSynced => '尚未同步';
+
+  @override
+  String get notifSyncResultLabel => '同步结果';
+
+  @override
+  String get notifNextReminderLabel => '下一次提醒';
+
+  @override
+  String get notifNoNextReminder => '暂无计划提醒';
+
+  @override
+  String get notifRequestPermission => '申请通知权限';
+
+  @override
+  String get notifBatteryWhitelist => '电池优化白名单';
+
+  @override
+  String get notifOpenSettings => '打开通知设置';
+
+  @override
+  String get notifSendTest => '发送测试通知';
+
+  @override
+  String get notifRepairNow => '立即修复通知';
+
+  @override
+  String notifFailureLogCount(int count) {
+    return '调度异常记录（$count）';
+  }
+
+  @override
+  String get notifPermissionVsExactHint =>
+      '通知权限与精确闹钟是两回事：前者控制能否发通知，后者决定提醒能否准点。Android 12 以下不需要精确闹钟授权。';
+
+  @override
+  String get notifRegisteredDisclaimer =>
+      '「已注册」只表示通知已交给系统调度，不能证明一定送达。Android 强制停止应用、厂商后台清理、关闭通知权限或撤销精确闹钟权限后，提醒可能延迟或不送达；iOS 长期不打开 App 时，待调度通知上限为 64 条，本应用保留最近 60 条并采用滚动调度。';
+
+  @override
+  String get notifPermissionGrantedToast => '通知权限已开启';
+
+  @override
+  String get notifPermissionDeniedToast => '未获得通知权限，请在系统设置中手动开启';
+
+  @override
+  String get notifBatterySettingsOpenedToast => '已跳转电池优化设置';
+
+  @override
+  String get notifBatterySettingsManualToast => '当前设备不支持自动跳转，请手动在系统设置中允许后台运行';
+
+  @override
+  String notifOpenSettingsFailed(String app) {
+    return '无法自动打开设置，请手动进入「系统设置 → 通知 → $app」';
+  }
+
+  @override
+  String get notifTestSentToast => '测试通知已发送，若未看到请检查通知权限与免打扰设置';
+
+  @override
+  String notifRepairPartial(int failed) {
+    return '修复完成，仍有 $failed 条失败';
+  }
+
+  @override
+  String notifRepaired(String summary) {
+    return '通知已校准：$summary';
+  }
+
+  @override
+  String get notifRepairFailed => '修复失败，请稍后重试';
+
+  @override
+  String get notifFailureLogTitle => '调度异常记录';
+
+  @override
+  String get notifNoFailures => '暂无调度失败记录';
+
+  @override
+  String notifFailureLine(String time, int count) {
+    return '提醒 $time · 失败 $count 次';
+  }
+
+  @override
+  String get notifRetryPermissionCheck => '重试权限检查';
+
+  @override
+  String get notifExactAlarmGrantedButton => '精确闹钟已授权';
+
+  @override
+  String get notifOpeningSettings => '正在打开系统设置…';
+
+  @override
+  String get notifRequestAlarmPermission => '申请闹钟授权';
+
+  @override
+  String get notifExactAlarmNoNeedPlatform => '当前平台不需要精确闹钟权限';
+
+  @override
+  String get notifExactAlarmNoNeedSdk => '当前系统（Android 12 以下）无需额外授权';
+
+  @override
+  String get notifExactAlarmAlreadyOn => '精确闹钟权限已开启';
+
+  @override
+  String get notifExactAlarmJustOn => '精确闹钟权限已开启，正在校准提醒';
+
+  @override
+  String get notifExactAlarmStillOff => '尚未开启精确闹钟权限，提醒可能延后；可再次点击申请，或到系统设置手动开启';
+
+  @override
+  String get notifExactAlarmOpenedSettings =>
+      '已打开系统授权页面，开启后返回应用会自动刷新；若已开启仍提示未授权，请到系统设置手动检查';
+
+  @override
+  String get notifExactAlarmAppDetails =>
+      '已打开应用详情页，请进入「闹钟和提醒」手动允许；不同厂商路径可能为「权限管理 → 特殊权限」';
+
+  @override
+  String get notifExactAlarmUnavailable =>
+      '无法打开系统授权页面，请手动进入「设置 → 应用 → 工具匣 → 权限」开启闹钟和提醒';
+
+  @override
+  String get notifInitFailed => '通知服务初始化失败，提醒功能可能无法正常工作';
+
+  @override
+  String get notifScheduleFailed => '提醒注册失败，请检查通知权限';
+
+  @override
+  String get notifTimePassed => '提醒时间已过，无法注册通知';
+
+  @override
+  String get notifTestFailed => '测试通知发送失败，请检查通知权限';
+
+  @override
+  String get notifErrorExactAlarmDegraded => '未获得精确闹钟权限，系统可能延后送达';
+
+  @override
+  String get mfaBackupTitle => '加密备份与恢复';
+
+  @override
+  String get mfaBackupIntro =>
+      '验证器备份与普通数据备份完全独立。文件使用 AES-256-GCM 加密，密码由你保管；本应用不保存密码，忘记密码将无法恢复。换机后请及时重新导出备份。';
+
+  @override
+  String get mfaBackupExportSection => '导出加密备份';
+
+  @override
+  String get mfaBackupPasswordLabel => '备份密码';
+
+  @override
+  String get mfaBackupPasswordHint => '至少 8 位，建议包含大小写字母、数字与符号';
+
+  @override
+  String get mfaBackupPasswordConfirmLabel => '再次输入密码';
+
+  @override
+  String get mfaBackupExportAction => '导出加密备份';
+
+  @override
+  String get mfaBackupPasswordTooShort => '备份密码至少 8 位';
+
+  @override
+  String get mfaBackupPasswordMismatch => '两次输入的密码不一致';
+
+  @override
+  String get mfaBackupConfirmExportTitle => '确认导出验证器备份';
+
+  @override
+  String get mfaBackupConfirmExportMessage =>
+      '备份文件包含你的 MFA 密钥，任何人获得该文件并知道密码即可生成验证码。密码丢失后无法恢复，本应用不会保存备份密码。';
+
+  @override
+  String get mfaBackupConfirmExportAction => '我已了解，导出';
+
+  @override
+  String get mfaBackupExportedToast => '备份已导出';
+
+  @override
+  String get mfaBackupExportedTitle => '备份文件已保存到应用私有目录';
+
+  @override
+  String get mfaBackupCopyPath => '复制路径';
+
+  @override
+  String get mfaBackupPathCopied => '路径已复制';
+
+  @override
+  String get mfaBackupTransferHint => '建议把文件转移到安全位置（如加密 U 盘），并删除设备上的多余副本。';
+
+  @override
+  String get mfaBackupImportSection => '从备份恢复';
+
+  @override
+  String get mfaBackupPickFile => '选择备份文件';
+
+  @override
+  String get mfaBackupPickFileDialog => '选择验证器备份文件';
+
+  @override
+  String get mfaBackupFileInfoTitle => '文件信息';
+
+  @override
+  String get mfaBackupFormatVersion => '格式版本';
+
+  @override
+  String get mfaBackupAppVersion => '应用版本';
+
+  @override
+  String get mfaBackupCreatedAt => '创建时间';
+
+  @override
+  String get mfaBackupAccountCount => '账号数量';
+
+  @override
+  String get mfaBackupFileSize => '文件大小';
+
+  @override
+  String get mfaBackupPasswordRequired => '请输入备份密码';
+
+  @override
+  String get mfaBackupDecryptAction => '解密并恢复';
+
+  @override
+  String get mfaBackupImportDoneTitle => '恢复完成';
+
+  @override
+  String get mfaBackupImportDoneAction => '知道了';
+
+  @override
+  String get mfaBackupVerifyToExport => '验证身份以导出验证器加密备份';
+
+  @override
+  String get mfaBackupVerifyToImport => '验证身份以恢复验证器备份';
+
+  @override
+  String get commonListSeparator => '，';
+
+  @override
+  String errAiOutboundBlocked(String kinds) {
+    return '内容中包含疑似认证凭证（$kinds），为避免凭证泄露已阻止发送。请移除相关链接、密钥或私钥后重试。';
+  }
+
+  @override
+  String get errAiKeyInvalid => 'API Key 无效或没有访问权限，请检查配置';
+
+  @override
+  String get errAiQuotaExhausted => '账户余额不足，请充值后重试';
+
+  @override
+  String get errAiRateLimited => '请求过于频繁或额度受限，请稍后再试';
+
+  @override
+  String get errAiEndpointNotFound => '接口地址或模型不存在，请检查 Base URL 与模型名称';
+
+  @override
+  String errAiServerUnavailable(String status) {
+    return 'AI 服务暂时不可用（$status），请稍后重试';
+  }
+
+  @override
+  String get errAiServerError => 'AI 服务返回错误';
+
+  @override
+  String get errAiTimeout => 'AI 请求超时，请检查网络或调大超时时间';
+
+  @override
+  String get errAiNetwork => '无法连接到 AI 服务，请检查网络与 Base URL';
+
+  @override
+  String get errAiCancelled => '已停止生成';
+
+  @override
+  String get errAiFailed => 'AI 请求失败，请稍后重试';
+
+  @override
+  String get errAiBadResponse => 'AI 服务返回了无法识别的数据';
+
+  @override
+  String get errAiNoChoices => 'AI 服务未返回有效回复';
+
+  @override
+  String get errAiEmptyStream => 'AI 服务未返回数据流';
+
+  @override
+  String get errAiNoReply => 'AI 多次查询后仍未生成回复，请换一种问法重试';
+
+  @override
+  String get errAiStreamNotSupported => 'AI 服务不支持流式返回';
+
+  @override
+  String errDbVersionDowngrade(String file, String code) {
+    return '本地数据库版本（v$file）高于当前应用（v$code），请安装新版本后再打开；现有数据保持原样未改动。';
+  }
+
+  @override
+  String errDbVersionMissingMigration(String file, String code) {
+    return '缺少从 v$file 升级到 v$code 的迁移脚本，无法打开数据库；现有数据保持原样未改动。';
+  }
+
+  @override
+  String get errMfaLocked => '验证器已锁定，请先验证身份';
+
+  @override
+  String get errMfaSecretMissing => '本地密钥缺失，该账号无法生成验证码，请重新录入或从加密备份恢复';
+
+  @override
+  String get errMfaExportNeedsReauth => '导出全部密钥属于高风险操作，请重新验证身份后再导出';
+
+  @override
+  String get errMfaExportSessionExpired => '导出期间身份验证已失效，请重新验证身份后再导出';
+
+  @override
+  String mfaImportRestored(int count) {
+    return '已恢复 $count 个账号';
+  }
+
+  @override
+  String mfaImportSkipped(int count) {
+    return '跳过重复 $count 个';
+  }
+
+  @override
+  String mfaImportFailed(int count) {
+    return '失败 $count 个';
+  }
+
+  @override
+  String mfaImportFavorites(int count) {
+    return '收藏状态未能应用 $count 个';
+  }
 }

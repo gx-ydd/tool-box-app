@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/exceptions/app_exception.dart';
+import '../../../../core/localization/app_error_messages.dart';
+import '../../../../core/localization/app_l10n.dart';
 import '../../../../core/security/encryption_service.dart';
 import '../../../../core/services/file_storage_service.dart';
 import '../../../../core/utils/date_time_utils.dart';
@@ -56,11 +58,22 @@ class MfaImportResult {
   /// 是否存在部分成功（有失败或收藏警告）。
   bool get partial => failed > 0 || favoriteWarnings > 0;
 
-  String get summary =>
-      '已恢复 $imported 个账号'
-      '${skippedDuplicates > 0 ? '，跳过重复 $skippedDuplicates 个' : ''}'
-      '${failed > 0 ? '，失败 $failed 个' : ''}'
-      '${favoriteWarnings > 0 ? '，收藏状态未能应用 $favoriteWarnings 个' : ''}';
+  /// 面向用户的结果摘要。
+  ///
+  /// 服务层没有 `BuildContext`，因此走 [AppL10n]（与界面同源），
+  /// 逐项拼接而不是拼一大段 ICU 文本，便于各语言自然表达。
+  String get summary {
+    final l10n = AppL10n.strings;
+    final parts = <String>[l10n.mfaImportRestored(imported)];
+    if (skippedDuplicates > 0) {
+      parts.add(l10n.mfaImportSkipped(skippedDuplicates));
+    }
+    if (failed > 0) parts.add(l10n.mfaImportFailed(failed));
+    if (favoriteWarnings > 0) {
+      parts.add(l10n.mfaImportFavorites(favoriteWarnings));
+    }
+    return parts.join(l10n.commonListSeparator);
+  }
 }
 
 /// MFA 独立加密备份服务。
@@ -102,15 +115,24 @@ class MfaBackupService {
     required String fileName,
   }) async {
     if (!_lockService.ensureUnlocked()) {
-      throw const AppException(AppErrorType.unauthorized, '请先验证身份后再导出备份');
+      throw const AppException(
+        AppErrorType.unauthorized,
+        '请先验证身份后再导出备份',
+        code: AppErrorMessages.mfaLocked,
+      );
     }
     if (!_lockService.hasFreshAuthentication) {
       throw const AppException(
         AppErrorType.unauthorized,
         '导出全部密钥属于高风险操作，请重新验证身份后再导出',
+        code: AppErrorMessages.mfaExportNeedsReauth,
       );
     }
     _validatePassword(password);
+
+    // 记录导出开始时的会话代际：导出过程会逐条读取全部密钥，
+    // 期间若被锁定/切后台，已经读出的明文不得写出文件（R03）。
+    final generation = _lockService.sessionGeneration;
 
     final accounts = await _accountService.all();
     if (accounts.isEmpty) {
@@ -144,6 +166,16 @@ class MfaBackupService {
       throw const AppException(
         AppErrorType.validation,
         '所有账号的本地密钥均缺失，无法导出有效备份',
+      );
+    }
+
+    // 读取密钥期间会话可能已失效：此时明文已经在内存里，绝不能落盘。
+    if (!_lockService.isUnlocked ||
+        generation != _lockService.sessionGeneration) {
+      throw const AppException(
+        AppErrorType.unauthorized,
+        '导出期间身份验证已失效，请重新验证身份后再导出',
+        code: AppErrorMessages.mfaExportSessionExpired,
       );
     }
 
@@ -208,7 +240,11 @@ class MfaBackupService {
     required String password,
   }) async {
     if (!_lockService.ensureUnlocked()) {
-      throw const AppException(AppErrorType.unauthorized, '请先验证身份后再恢复备份');
+      throw const AppException(
+        AppErrorType.unauthorized,
+        '请先验证身份后再恢复备份',
+        code: AppErrorMessages.mfaLocked,
+      );
     }
     final bytes = await _readFile(file);
     final document = _decodeDocument(bytes);

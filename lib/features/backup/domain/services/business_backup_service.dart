@@ -251,6 +251,10 @@ class BusinessBackupService {
 
     _StagingAttachments? staging;
     try {
+      // 先续写上次被中断的附件（数据库已提交但文件没写完的情况），
+      // 避免残留目录被当成「本次恢复」的暂存区。
+      await recoverInterruptedAttachments();
+
       // ---------- 1. 文件与密码 ----------
       final bytes = await _readFile(file);
       final document = _decodeDocument(bytes);
@@ -332,12 +336,17 @@ class BusinessBackupService {
 
       // ---------- 6. 派生数据：全文索引重建（不导入旧索引） ----------
       var ftsRebuilt = false;
+      var ftsFailed = false;
       final warnings = <String>[];
       try {
         await KnowledgeFts.rebuild(_db);
         ftsRebuilt = KnowledgeFts.supported;
       } on Object catch (error) {
-        warnings.add('知识库全文索引重建失败，重新打开应用后会自动再试');
+        // 只有「本应支持 FTS 却重建失败」才算降级；不支持 FTS5 的环境不算失败。
+        ftsFailed = KnowledgeFts.supported;
+        if (ftsFailed) {
+          warnings.add('知识库全文索引重建失败，搜索可能不完整；重新打开应用后会再试一次');
+        }
         LoggerUtils.w('恢复后重建全文索引失败：$error');
       }
 
@@ -357,7 +366,11 @@ class BusinessBackupService {
         warnings.add('有 ${fileOutcome.failed} 个附件未能写入，相关文档的附件可能暂时无法打开');
       }
 
-      final status = (fileOutcome.failed == 0 && notificationsSynced)
+      // 状态必须覆盖**每一个**恢复分量（R12）：
+      // 业务数据 / 附件 / 全文索引 / 通知。任何一项没完成都不能报 success，
+      // 否则用户会以为「全部恢复完整」，实际问题被 warnings 掩盖。
+      final status =
+          (fileOutcome.failed == 0 && notificationsSynced && !ftsFailed)
           ? 'success'
           : 'partial_success';
       final result = BackupRestoreResult(
@@ -371,6 +384,7 @@ class BusinessBackupService {
         status: status,
         notificationsSynced: notificationsSynced,
         ftsRebuilt: ftsRebuilt,
+        ftsFailed: ftsFailed,
       );
 
       await _recordDao.update(
@@ -397,6 +411,8 @@ class BusinessBackupService {
               'failed': fileOutcome.failed,
             },
             'fts_rebuilt': ftsRebuilt,
+            'fts_failed': ftsFailed,
+            'notifications_synced': notificationsSynced,
             'warnings': warnings,
           }),
         ),
@@ -612,11 +628,156 @@ class BusinessBackupService {
         }
         staged.add(_StagedFile(entry: entry, file: target));
       }
+      // 清单先落盘：数据库提交后若应用被杀掉，下次启动据此续写附件。
+      final manifest = <String, Object?>{
+        'created_at': DateTimeUtils.toUtcMs(DateTime.now()),
+        'files': <Map<String, Object?>>[
+          for (var index = 0; index < staged.length; index++)
+            <String, Object?>{
+              'path': staged[index].entry.path,
+              'sha256': staged[index].entry.sha256,
+              'staged': staged[index].file.path
+                  .split(Platform.pathSeparator)
+                  .last,
+            },
+        ],
+      };
+      await File(
+        '${temp.path}${Platform.pathSeparator}manifest.json',
+      ).writeAsString(jsonEncode(manifest), flush: true);
       return _StagingAttachments(directory: temp, files: staged);
     } on Object {
       await _deleteQuietly(temp);
       rethrow;
     }
+  }
+
+  /// 恢复被中断的附件写入。
+  ///
+  /// 数据库提交与附件落盘是两段操作：若应用在两者之间被杀掉，
+  /// `knowledge_files` 已经有记录，但文件可能只写了一半。
+  /// 暂存目录里保留了 manifest（路径 + SHA256 + 暂存文件名），
+  /// 因此下次启动可以**幂等续写**：已存在的跳过，缺失的补齐。
+  ///
+  /// 没有 manifest 的残留目录无法确认属于哪次恢复，直接清理；
+  /// 这些文件只是暂存副本，不会影响数据库记录与用户原有附件。
+  Future<BackupAttachmentRecovery> recoverInterruptedAttachments() async {
+    var restored = 0;
+    var skipped = 0;
+    var failed = 0;
+    var discarded = 0;
+    try {
+      final root = await _fileStorage.subDirectory(
+        FileStorageService.backupDirName,
+      );
+      if (!await root.exists()) {
+        return const BackupAttachmentRecovery();
+      }
+      final dirs = await root
+          .list()
+          .where((entity) => entity is Directory)
+          .cast<Directory>()
+          .where((dir) => _dirName(dir).startsWith('restore_staging_'))
+          .toList();
+      for (final dir in dirs) {
+        final manifestFile = File(
+          '${dir.path}${Platform.pathSeparator}manifest.json',
+        );
+        final manifest = await _readStagingManifest(manifestFile);
+        if (manifest == null) {
+          // 没有 manifest：要么是旧版本残留，要么还没写清单就被中断，
+          // 都无法判断文件归属，只能清理暂存副本。
+          await _deleteQuietly(dir);
+          discarded++;
+          continue;
+        }
+        var dirFailed = 0;
+        for (final item in manifest) {
+          try {
+            final target = await _fileStorage.resolve(item.path);
+            if (await target.exists()) {
+              skipped++;
+              continue;
+            }
+            final staged = File(
+              '${dir.path}${Platform.pathSeparator}${item.stagedName}',
+            );
+            if (!await staged.exists()) {
+              dirFailed++;
+              failed++;
+              continue;
+            }
+            final bytes = await staged.readAsBytes();
+            if (HashUtils.sha256Hex(bytes) != item.sha256) {
+              dirFailed++;
+              failed++;
+              continue;
+            }
+            await target.parent.create(recursive: true);
+            await staged.copy(target.path);
+            final written = await target.readAsBytes();
+            if (HashUtils.sha256Hex(written) != item.sha256) {
+              await _deleteQuietly(target);
+              dirFailed++;
+              failed++;
+              continue;
+            }
+            restored++;
+          } on Object catch (error) {
+            dirFailed++;
+            failed++;
+            LoggerUtils.w('续写中断附件失败：$error');
+          }
+        }
+        // 全部落位才删除暂存目录；仍有失败时保留清单，下次启动再试。
+        if (dirFailed == 0) {
+          await _deleteQuietly(dir);
+        }
+      }
+      if (restored > 0 || failed > 0 || discarded > 0) {
+        LoggerUtils.i(
+          '附件恢复续写：补齐 $restored 个，跳过 $skipped 个，'
+          '失败 $failed 个，清理残留目录 $discarded 个',
+        );
+      }
+    } on Object catch (error) {
+      LoggerUtils.w('检查中断附件恢复失败：$error');
+    }
+    return BackupAttachmentRecovery(
+      restored: restored,
+      skipped: skipped,
+      failed: failed,
+      discarded: discarded,
+    );
+  }
+
+  Future<List<_ManifestEntry>?> _readStagingManifest(File file) async {
+    if (!await file.exists()) return null;
+    try {
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return null;
+      final files = decoded['files'];
+      if (files is! List) return null;
+      final entries = <_ManifestEntry>[];
+      for (final raw in files) {
+        if (raw is! Map) continue;
+        final path = raw['path'];
+        final sha = raw['sha256'];
+        final staged = raw['staged'];
+        if (path is! String || sha is! String || staged is! String) continue;
+        entries.add(
+          _ManifestEntry(path: path, sha256: sha, stagedName: staged),
+        );
+      }
+      return entries;
+    } on Object {
+      return null;
+    }
+  }
+
+  String _dirName(Directory dir) {
+    final parts = dir.path.split(Platform.pathSeparator);
+    return parts.isEmpty ? dir.path : parts.last;
   }
 
   /// 把暂存附件移动到正式目录。
@@ -924,4 +1085,43 @@ class _FileOutcome {
   final int restored;
   final int skipped;
   final int failed;
+}
+
+/// 暂存清单条目：正式相对路径 + 内容摘要 + 暂存文件名。
+class _ManifestEntry {
+  const _ManifestEntry({
+    required this.path,
+    required this.sha256,
+    required this.stagedName,
+  });
+
+  final String path;
+  final String sha256;
+  final String stagedName;
+}
+
+/// 中断附件恢复的结果。
+class BackupAttachmentRecovery {
+  const BackupAttachmentRecovery({
+    this.restored = 0,
+    this.skipped = 0,
+    this.failed = 0,
+    this.discarded = 0,
+  });
+
+  /// 本次补写成功的附件数。
+  final int restored;
+
+  /// 已存在而跳过的附件数。
+  final int skipped;
+
+  /// 仍失败的附件数（暂存目录保留，下次启动继续尝试）。
+  final int failed;
+
+  /// 因缺少清单而清理的残留目录数。
+  final int discarded;
+
+  bool get hasWork => restored > 0 || failed > 0 || discarded > 0;
+
+  bool get isComplete => failed == 0;
 }

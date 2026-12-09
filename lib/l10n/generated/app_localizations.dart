@@ -119,7 +119,7 @@ abstract class AppLocalizations {
   /// No description provided for @appVersionName.
   ///
   /// In en, this message translates to:
-  /// **'V3.4.0 Application identity and internationalization'**
+  /// **'V3.4.1 Security hardening and i18n completion'**
   String get appVersionName;
 
   /// No description provided for @commonOk.
@@ -1999,6 +1999,931 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Marked as completed'**
   String get taskCompleted;
+
+  /// No description provided for @notifChannelName.
+  ///
+  /// In en, this message translates to:
+  /// **'ToolBox reminders'**
+  String get notifChannelName;
+
+  /// No description provided for @notifChannelDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduled reminders for tasks and recurring checks'**
+  String get notifChannelDescription;
+
+  /// No description provided for @notifActionComplete.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark done'**
+  String get notifActionComplete;
+
+  /// No description provided for @notifActionSnooze.
+  ///
+  /// In en, this message translates to:
+  /// **'Remind later'**
+  String get notifActionSnooze;
+
+  /// No description provided for @notifActionOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'View task'**
+  String get notifActionOpen;
+
+  /// No description provided for @notifTestTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Test reminder'**
+  String get notifTestTitle;
+
+  /// No description provided for @notifTestBody.
+  ///
+  /// In en, this message translates to:
+  /// **'If you can see this notification, the local notification channel and permission are working.'**
+  String get notifTestBody;
+
+  /// No description provided for @notifOverdueTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} tasks are overdue'**
+  String notifOverdueTitle(int count);
+
+  /// No description provided for @notifOverdueBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Open the app to review and handle them. To avoid noise, overdue reminders are bundled into a single notification.'**
+  String get notifOverdueBody;
+
+  /// No description provided for @notifPlannedAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduled: {time}'**
+  String notifPlannedAt(String time);
+
+  /// No description provided for @notifReconcileSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Registered {registered} · deferred {deferred} · cleaned {cancelled} · expired {expired} · waiting {waiting} · failed {failed}'**
+  String notifReconcileSummary(
+    int registered,
+    int deferred,
+    int cancelled,
+    int expired,
+    int waiting,
+    int failed,
+  );
+
+  /// No description provided for @notifHealthTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Reminder health check'**
+  String get notifHealthTitle;
+
+  /// No description provided for @notifHealthRefreshTip.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh'**
+  String get notifHealthRefreshTip;
+
+  /// No description provided for @notifHealthLoading.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking reminder status…'**
+  String get notifHealthLoading;
+
+  /// No description provided for @notifHealthLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Check failed, please try again later'**
+  String get notifHealthLoadFailed;
+
+  /// No description provided for @notifHealthRequestNoResult.
+  ///
+  /// In en, this message translates to:
+  /// **'Request failed: no result from the system. Try again or enable it manually in system settings'**
+  String get notifHealthRequestNoResult;
+
+  /// No description provided for @notifSectionPermission.
+  ///
+  /// In en, this message translates to:
+  /// **'Permissions and system limits'**
+  String get notifSectionPermission;
+
+  /// No description provided for @notifSectionSchedule.
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduling overview'**
+  String get notifSectionSchedule;
+
+  /// No description provided for @notifSectionActions.
+  ///
+  /// In en, this message translates to:
+  /// **'Available actions'**
+  String get notifSectionActions;
+
+  /// No description provided for @notifPermissionLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Notification permission'**
+  String get notifPermissionLabel;
+
+  /// No description provided for @notifPermissionCheckFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Check failed, retry'**
+  String get notifPermissionCheckFailed;
+
+  /// No description provided for @notifPermissionOn.
+  ///
+  /// In en, this message translates to:
+  /// **'On'**
+  String get notifPermissionOn;
+
+  /// No description provided for @notifPermissionOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get notifPermissionOff;
+
+  /// No description provided for @notifPermissionPlatformUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Local notifications are not supported on this platform'**
+  String get notifPermissionPlatformUnsupported;
+
+  /// No description provided for @notifExactAlarmLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Exact alarms'**
+  String get notifExactAlarmLabel;
+
+  /// No description provided for @notifExactAlarmIos.
+  ///
+  /// In en, this message translates to:
+  /// **'iOS uses system notifications and needs no extra permission'**
+  String get notifExactAlarmIos;
+
+  /// No description provided for @notifExactAlarmSdkOld.
+  ///
+  /// In en, this message translates to:
+  /// **'This system needs no extra permission'**
+  String get notifExactAlarmSdkOld;
+
+  /// No description provided for @notifExactAlarmGranted.
+  ///
+  /// In en, this message translates to:
+  /// **'Granted'**
+  String get notifExactAlarmGranted;
+
+  /// No description provided for @notifExactAlarmNotGranted.
+  ///
+  /// In en, this message translates to:
+  /// **'Not granted, reminders may be delayed'**
+  String get notifExactAlarmNotGranted;
+
+  /// No description provided for @notifBatteryLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Battery optimization'**
+  String get notifBatteryLabel;
+
+  /// No description provided for @notifBatteryIosUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown (no such setting on iOS)'**
+  String get notifBatteryIosUnknown;
+
+  /// No description provided for @notifBatteryUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown (cannot be detected on this device)'**
+  String get notifBatteryUnknown;
+
+  /// No description provided for @notifBatteryIgnored.
+  ///
+  /// In en, this message translates to:
+  /// **'Exempt from battery optimization'**
+  String get notifBatteryIgnored;
+
+  /// No description provided for @notifBatteryRestricted.
+  ///
+  /// In en, this message translates to:
+  /// **'Restricted by battery optimization, reminders may be delayed'**
+  String get notifBatteryRestricted;
+
+  /// No description provided for @notifBackgroundLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Background restrictions'**
+  String get notifBackgroundLabel;
+
+  /// No description provided for @notifBackgroundUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown (vendor background policy is not exposed by the system)'**
+  String get notifBackgroundUnknown;
+
+  /// No description provided for @notifBackgroundRestricted.
+  ///
+  /// In en, this message translates to:
+  /// **'The system restricts background activity'**
+  String get notifBackgroundRestricted;
+
+  /// No description provided for @notifBackgroundUnrestricted.
+  ///
+  /// In en, this message translates to:
+  /// **'Not restricted'**
+  String get notifBackgroundUnrestricted;
+
+  /// No description provided for @notifTimezoneLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Device time zone'**
+  String get notifTimezoneLabel;
+
+  /// No description provided for @notifSystemVersionLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'System version'**
+  String get notifSystemVersionLabel;
+
+  /// No description provided for @notifServiceLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Notification service'**
+  String get notifServiceLabel;
+
+  /// No description provided for @notifServiceReady.
+  ///
+  /// In en, this message translates to:
+  /// **'Initialized'**
+  String get notifServiceReady;
+
+  /// No description provided for @notifServiceNotReady.
+  ///
+  /// In en, this message translates to:
+  /// **'Not initialized (reminders unavailable)'**
+  String get notifServiceNotReady;
+
+  /// No description provided for @notifOpenTasksLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Unhandled tasks'**
+  String get notifOpenTasksLabel;
+
+  /// No description provided for @notifRegisteredLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Registered notifications'**
+  String get notifRegisteredLabel;
+
+  /// No description provided for @notifWaitingLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting to be scheduled'**
+  String get notifWaitingLabel;
+
+  /// No description provided for @notifDeferredLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Deferred reminders'**
+  String get notifDeferredLabel;
+
+  /// No description provided for @notifFailedLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduling failures'**
+  String get notifFailedLabel;
+
+  /// No description provided for @notifOpenTasksCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} unhandled'**
+  String notifOpenTasksCount(int count);
+
+  /// No description provided for @notifRegisteredCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} (registered only, not proof of delivery)'**
+  String notifRegisteredCount(int count);
+
+  /// No description provided for @notifCountPlain.
+  ///
+  /// In en, this message translates to:
+  /// **'{count}'**
+  String notifCountPlain(int count);
+
+  /// No description provided for @notifDeferredCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} (inexact)'**
+  String notifDeferredCount(int count);
+
+  /// No description provided for @notifLastSyncLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Last sync'**
+  String get notifLastSyncLabel;
+
+  /// No description provided for @notifNeverSynced.
+  ///
+  /// In en, this message translates to:
+  /// **'Not synced yet'**
+  String get notifNeverSynced;
+
+  /// No description provided for @notifSyncResultLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync result'**
+  String get notifSyncResultLabel;
+
+  /// No description provided for @notifNextReminderLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Next reminder'**
+  String get notifNextReminderLabel;
+
+  /// No description provided for @notifNoNextReminder.
+  ///
+  /// In en, this message translates to:
+  /// **'No reminder scheduled'**
+  String get notifNoNextReminder;
+
+  /// No description provided for @notifRequestPermission.
+  ///
+  /// In en, this message translates to:
+  /// **'Request notification permission'**
+  String get notifRequestPermission;
+
+  /// No description provided for @notifBatteryWhitelist.
+  ///
+  /// In en, this message translates to:
+  /// **'Battery optimization whitelist'**
+  String get notifBatteryWhitelist;
+
+  /// No description provided for @notifOpenSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Open notification settings'**
+  String get notifOpenSettings;
+
+  /// No description provided for @notifSendTest.
+  ///
+  /// In en, this message translates to:
+  /// **'Send test notification'**
+  String get notifSendTest;
+
+  /// No description provided for @notifRepairNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Repair now'**
+  String get notifRepairNow;
+
+  /// No description provided for @notifFailureLogCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduling failures ({count})'**
+  String notifFailureLogCount(int count);
+
+  /// No description provided for @notifPermissionVsExactHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Notification permission and exact alarms are different: the former controls whether notifications can be posted, the latter decides whether they arrive on time. Android 12 and below need no exact alarm permission.'**
+  String get notifPermissionVsExactHint;
+
+  /// No description provided for @notifRegisteredDisclaimer.
+  ///
+  /// In en, this message translates to:
+  /// **'\"Registered\" only means the notification has been handed to the system; it is not proof of delivery. After a force stop, vendor background cleanup, revoked notification permission or a revoked exact alarm permission, reminders may be delayed or never delivered. On iOS the pending notification limit is 64 when the app has not been opened for a long time, so this app keeps the nearest 60 and schedules them on a rolling basis.'**
+  String get notifRegisteredDisclaimer;
+
+  /// No description provided for @notifPermissionGrantedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Notification permission enabled'**
+  String get notifPermissionGrantedToast;
+
+  /// No description provided for @notifPermissionDeniedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Notification permission not granted, please enable it manually in system settings'**
+  String get notifPermissionDeniedToast;
+
+  /// No description provided for @notifBatterySettingsOpenedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Opened battery optimization settings'**
+  String get notifBatterySettingsOpenedToast;
+
+  /// No description provided for @notifBatterySettingsManualToast.
+  ///
+  /// In en, this message translates to:
+  /// **'This device cannot open it automatically, please allow background activity manually in system settings'**
+  String get notifBatterySettingsManualToast;
+
+  /// No description provided for @notifOpenSettingsFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot open settings automatically. Go to System settings → Notifications → {app}'**
+  String notifOpenSettingsFailed(String app);
+
+  /// No description provided for @notifTestSentToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Test notification sent. If you do not see it, check notification permission and Do Not Disturb'**
+  String get notifTestSentToast;
+
+  /// No description provided for @notifRepairPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Repair finished, {failed} still failing'**
+  String notifRepairPartial(int failed);
+
+  /// No description provided for @notifRepaired.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications recalibrated: {summary}'**
+  String notifRepaired(String summary);
+
+  /// No description provided for @notifRepairFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Repair failed, please try again later'**
+  String get notifRepairFailed;
+
+  /// No description provided for @notifFailureLogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduling failures'**
+  String get notifFailureLogTitle;
+
+  /// No description provided for @notifNoFailures.
+  ///
+  /// In en, this message translates to:
+  /// **'No scheduling failures recorded'**
+  String get notifNoFailures;
+
+  /// No description provided for @notifFailureLine.
+  ///
+  /// In en, this message translates to:
+  /// **'Reminder {time} · failed {count} times'**
+  String notifFailureLine(String time, int count);
+
+  /// No description provided for @notifRetryPermissionCheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry permission check'**
+  String get notifRetryPermissionCheck;
+
+  /// No description provided for @notifExactAlarmGrantedButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Exact alarms granted'**
+  String get notifExactAlarmGrantedButton;
+
+  /// No description provided for @notifOpeningSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Opening system settings…'**
+  String get notifOpeningSettings;
+
+  /// No description provided for @notifRequestAlarmPermission.
+  ///
+  /// In en, this message translates to:
+  /// **'Request exact alarm permission'**
+  String get notifRequestAlarmPermission;
+
+  /// No description provided for @notifExactAlarmNoNeedPlatform.
+  ///
+  /// In en, this message translates to:
+  /// **'This platform needs no exact alarm permission'**
+  String get notifExactAlarmNoNeedPlatform;
+
+  /// No description provided for @notifExactAlarmNoNeedSdk.
+  ///
+  /// In en, this message translates to:
+  /// **'This system (Android 12 or below) needs no extra permission'**
+  String get notifExactAlarmNoNeedSdk;
+
+  /// No description provided for @notifExactAlarmAlreadyOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Exact alarm permission is already enabled'**
+  String get notifExactAlarmAlreadyOn;
+
+  /// No description provided for @notifExactAlarmJustOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Exact alarm permission enabled, recalibrating reminders'**
+  String get notifExactAlarmJustOn;
+
+  /// No description provided for @notifExactAlarmStillOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Exact alarm permission is still off, so reminders may be delayed. Tap again, or enable it in system settings'**
+  String get notifExactAlarmStillOff;
+
+  /// No description provided for @notifExactAlarmOpenedSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'The system permission page is open; it refreshes automatically when you return. If it still reports as off, check it manually in system settings'**
+  String get notifExactAlarmOpenedSettings;
+
+  /// No description provided for @notifExactAlarmAppDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'The app details page is open. Allow \"Alarms & reminders\" manually; the path may differ between vendors'**
+  String get notifExactAlarmAppDetails;
+
+  /// No description provided for @notifExactAlarmUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot open the system permission page. Go to Settings → Apps → ToolBox → Permissions and allow alarms & reminders'**
+  String get notifExactAlarmUnavailable;
+
+  /// No description provided for @notifInitFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Notification service failed to initialize; reminders may not work'**
+  String get notifInitFailed;
+
+  /// No description provided for @notifScheduleFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to register the reminder, please check notification permission'**
+  String get notifScheduleFailed;
+
+  /// No description provided for @notifTimePassed.
+  ///
+  /// In en, this message translates to:
+  /// **'The reminder time has passed, cannot register a notification'**
+  String get notifTimePassed;
+
+  /// No description provided for @notifTestFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to send the test notification, please check notification permission'**
+  String get notifTestFailed;
+
+  /// No description provided for @notifErrorExactAlarmDegraded.
+  ///
+  /// In en, this message translates to:
+  /// **'Exact alarm permission is missing, the system may deliver the reminder late'**
+  String get notifErrorExactAlarmDegraded;
+
+  /// No description provided for @mfaBackupTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted backup and restore'**
+  String get mfaBackupTitle;
+
+  /// No description provided for @mfaBackupIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'The authenticator backup is fully independent from the regular data backup. The file is encrypted with AES-256-GCM and the password is held by you only; this app never stores it, and a lost password cannot be recovered. Export a fresh backup after switching devices.'**
+  String get mfaBackupIntro;
+
+  /// No description provided for @mfaBackupExportSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Export encrypted backup'**
+  String get mfaBackupExportSection;
+
+  /// No description provided for @mfaBackupPasswordLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup password'**
+  String get mfaBackupPasswordLabel;
+
+  /// No description provided for @mfaBackupPasswordHint.
+  ///
+  /// In en, this message translates to:
+  /// **'At least 8 characters, mixing upper and lower case, digits and symbols'**
+  String get mfaBackupPasswordHint;
+
+  /// No description provided for @mfaBackupPasswordConfirmLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Repeat password'**
+  String get mfaBackupPasswordConfirmLabel;
+
+  /// No description provided for @mfaBackupExportAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Export encrypted backup'**
+  String get mfaBackupExportAction;
+
+  /// No description provided for @mfaBackupPasswordTooShort.
+  ///
+  /// In en, this message translates to:
+  /// **'The backup password must be at least 8 characters'**
+  String get mfaBackupPasswordTooShort;
+
+  /// No description provided for @mfaBackupPasswordMismatch.
+  ///
+  /// In en, this message translates to:
+  /// **'The two passwords do not match'**
+  String get mfaBackupPasswordMismatch;
+
+  /// No description provided for @mfaBackupConfirmExportTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Export authenticator backup'**
+  String get mfaBackupConfirmExportTitle;
+
+  /// No description provided for @mfaBackupConfirmExportMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'The backup file contains your MFA secrets. Anyone who has this file and the password can generate verification codes. A lost password cannot be recovered and this app does not store it.'**
+  String get mfaBackupConfirmExportMessage;
+
+  /// No description provided for @mfaBackupConfirmExportAction.
+  ///
+  /// In en, this message translates to:
+  /// **'I understand, export'**
+  String get mfaBackupConfirmExportAction;
+
+  /// No description provided for @mfaBackupExportedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup exported'**
+  String get mfaBackupExportedToast;
+
+  /// No description provided for @mfaBackupExportedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'The backup file has been saved to the app\'s private directory'**
+  String get mfaBackupExportedTitle;
+
+  /// No description provided for @mfaBackupCopyPath.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy path'**
+  String get mfaBackupCopyPath;
+
+  /// No description provided for @mfaBackupPathCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Path copied'**
+  String get mfaBackupPathCopied;
+
+  /// No description provided for @mfaBackupTransferHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Move the file to a safe place (such as an encrypted USB drive) and delete the extra copies on this device.'**
+  String get mfaBackupTransferHint;
+
+  /// No description provided for @mfaBackupImportSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore from backup'**
+  String get mfaBackupImportSection;
+
+  /// No description provided for @mfaBackupPickFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose backup file'**
+  String get mfaBackupPickFile;
+
+  /// No description provided for @mfaBackupPickFileDialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose authenticator backup file'**
+  String get mfaBackupPickFileDialog;
+
+  /// No description provided for @mfaBackupFileInfoTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'File information'**
+  String get mfaBackupFileInfoTitle;
+
+  /// No description provided for @mfaBackupFormatVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Format version'**
+  String get mfaBackupFormatVersion;
+
+  /// No description provided for @mfaBackupAppVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'App version'**
+  String get mfaBackupAppVersion;
+
+  /// No description provided for @mfaBackupCreatedAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Created at'**
+  String get mfaBackupCreatedAt;
+
+  /// No description provided for @mfaBackupAccountCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Accounts'**
+  String get mfaBackupAccountCount;
+
+  /// No description provided for @mfaBackupFileSize.
+  ///
+  /// In en, this message translates to:
+  /// **'File size'**
+  String get mfaBackupFileSize;
+
+  /// No description provided for @mfaBackupPasswordRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Please enter the backup password'**
+  String get mfaBackupPasswordRequired;
+
+  /// No description provided for @mfaBackupDecryptAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Decrypt and restore'**
+  String get mfaBackupDecryptAction;
+
+  /// No description provided for @mfaBackupImportDoneTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore finished'**
+  String get mfaBackupImportDoneTitle;
+
+  /// No description provided for @mfaBackupImportDoneAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Got it'**
+  String get mfaBackupImportDoneAction;
+
+  /// No description provided for @mfaBackupVerifyToExport.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify your identity to export the authenticator backup'**
+  String get mfaBackupVerifyToExport;
+
+  /// No description provided for @mfaBackupVerifyToImport.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify your identity to restore the authenticator backup'**
+  String get mfaBackupVerifyToImport;
+
+  /// No description provided for @commonListSeparator.
+  ///
+  /// In en, this message translates to:
+  /// **', '**
+  String get commonListSeparator;
+
+  /// No description provided for @errAiOutboundBlocked.
+  ///
+  /// In en, this message translates to:
+  /// **'The content contains what looks like an authentication credential ({kinds}). Sending has been blocked to avoid leaking it. Please remove the link, key or private key and try again.'**
+  String errAiOutboundBlocked(String kinds);
+
+  /// No description provided for @errAiKeyInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'The API key is invalid or has no access, please check the configuration'**
+  String get errAiKeyInvalid;
+
+  /// No description provided for @errAiQuotaExhausted.
+  ///
+  /// In en, this message translates to:
+  /// **'Insufficient balance, please top up and try again'**
+  String get errAiQuotaExhausted;
+
+  /// No description provided for @errAiRateLimited.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many requests or the quota is limited, please try again later'**
+  String get errAiRateLimited;
+
+  /// No description provided for @errAiEndpointNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'The endpoint or model does not exist, please check the base URL and model name'**
+  String get errAiEndpointNotFound;
+
+  /// No description provided for @errAiServerUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The AI service is temporarily unavailable ({status}), please try again later'**
+  String errAiServerUnavailable(String status);
+
+  /// No description provided for @errAiServerError.
+  ///
+  /// In en, this message translates to:
+  /// **'The AI service returned an error'**
+  String get errAiServerError;
+
+  /// No description provided for @errAiTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'The AI request timed out, please check the network or increase the timeout'**
+  String get errAiTimeout;
+
+  /// No description provided for @errAiNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot reach the AI service, please check the network and base URL'**
+  String get errAiNetwork;
+
+  /// No description provided for @errAiCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Generation stopped'**
+  String get errAiCancelled;
+
+  /// No description provided for @errAiFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'AI request failed, please try again later'**
+  String get errAiFailed;
+
+  /// No description provided for @errAiBadResponse.
+  ///
+  /// In en, this message translates to:
+  /// **'The AI service returned unrecognizable data'**
+  String get errAiBadResponse;
+
+  /// No description provided for @errAiNoChoices.
+  ///
+  /// In en, this message translates to:
+  /// **'The AI service did not return a valid reply'**
+  String get errAiNoChoices;
+
+  /// No description provided for @errAiEmptyStream.
+  ///
+  /// In en, this message translates to:
+  /// **'The AI service did not return a data stream'**
+  String get errAiEmptyStream;
+
+  /// No description provided for @errAiNoReply.
+  ///
+  /// In en, this message translates to:
+  /// **'The AI did not produce a reply after several queries, please rephrase and try again'**
+  String get errAiNoReply;
+
+  /// No description provided for @errAiStreamNotSupported.
+  ///
+  /// In en, this message translates to:
+  /// **'The AI service does not support streaming'**
+  String get errAiStreamNotSupported;
+
+  /// No description provided for @errDbVersionDowngrade.
+  ///
+  /// In en, this message translates to:
+  /// **'The local database version (v{file}) is newer than this app (v{code}). Install the newer version to open it; existing data is kept as is.'**
+  String errDbVersionDowngrade(String file, String code);
+
+  /// No description provided for @errDbVersionMissingMigration.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot upgrade the local database from v{file} to v{code} because a migration is missing. Existing data is kept as is.'**
+  String errDbVersionMissingMigration(String file, String code);
+
+  /// No description provided for @errMfaLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'The authenticator is locked, please verify your identity first'**
+  String get errMfaLocked;
+
+  /// No description provided for @errMfaSecretMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'The local secret is missing, so this account cannot generate codes. Re-enter it or restore from an encrypted backup'**
+  String get errMfaSecretMissing;
+
+  /// No description provided for @errMfaExportNeedsReauth.
+  ///
+  /// In en, this message translates to:
+  /// **'Exporting all secrets is a high-risk operation, please verify your identity again'**
+  String get errMfaExportNeedsReauth;
+
+  /// No description provided for @errMfaExportSessionExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'Identity verification expired during export, please verify again and retry'**
+  String get errMfaExportSessionExpired;
+
+  /// No description provided for @mfaImportRestored.
+  ///
+  /// In en, this message translates to:
+  /// **'Restored {count} accounts'**
+  String mfaImportRestored(int count);
+
+  /// No description provided for @mfaImportSkipped.
+  ///
+  /// In en, this message translates to:
+  /// **'skipped {count} duplicates'**
+  String mfaImportSkipped(int count);
+
+  /// No description provided for @mfaImportFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} failed'**
+  String mfaImportFailed(int count);
+
+  /// No description provided for @mfaImportFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} favorites not applied'**
+  String mfaImportFavorites(int count);
 }
 
 class _AppLocalizationsDelegate

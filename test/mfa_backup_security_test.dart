@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:zodiac/core/constants/app_constants.dart';
 import 'package:zodiac/core/database/app_database.dart';
 import 'package:zodiac/core/exceptions/app_exception.dart';
+import 'package:zodiac/core/localization/app_l10n.dart';
 import 'package:zodiac/core/security/biometric_service.dart';
 import 'package:zodiac/core/security/encryption_service.dart';
 import 'package:zodiac/core/services/file_storage_service.dart';
@@ -47,9 +49,16 @@ class _MemoryStorage extends SecureStorageService {
 class _Clock {
   DateTime now = DateTime(2026, 12, 6, 12);
 
+  /// 单调流逝时间：`MfaLockService` 用单调时钟计算会话时长，
+  /// 测试推进「系统时间」时必须同步推进它，否则模拟不到会话老化。
+  Duration elapsed = Duration.zero;
+
   DateTime call() => now;
 
-  void advance(Duration duration) => now = now.add(duration);
+  void advance(Duration duration) {
+    now = now.add(duration);
+    elapsed += duration;
+  }
 }
 
 class _OkAuthenticator implements LocalAuthenticator {
@@ -134,6 +143,7 @@ Future<_Harness> _createHarness({bool failFavorite = false}) async {
     authenticator: _OkAuthenticator(),
     idleSeconds: 0,
     clock: clock.call,
+    monotonicClock: () => clock.elapsed,
   );
   final secretStore = MfaSecretStore(
     secureStorage: storage,
@@ -188,6 +198,8 @@ void main() {
   late _Harness harness;
 
   setUp(() async {
+    // 导入摘要与降级原因按当前界面语言生成，这里固定简体中文断言文案。
+    AppL10n.debugLocale = const Locale('zh');
     harness = await _createHarness();
   });
 

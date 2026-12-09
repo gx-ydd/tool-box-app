@@ -9,18 +9,37 @@ import '../../../../core/security/biometric_service.dart';
 typedef MfaIdleTimerFactory =
     Timer Function(Duration delay, void Function() callback);
 
+/// 单调时间源，仅用于测试注入。
+///
+/// 生产环境使用 [Stopwatch]：它从进程启动开始累计，不受系统时间调整影响。
+typedef MfaMonotonicClock = Duration Function();
+
 /// MFA 解锁会话状态（仅存在于内存，禁止持久化）。
+///
+/// V3.4.1 拆分两个时间（R03）：
+/// - [authenticatedAt]：最后一次**真实身份验证成功**的时间，
+///   只有验证通过才会变化，用户连续操作不会刷新它；
+/// - [lastActivityAt]：最后一次**有效用户操作**的时间，由 [MfaLockService.touch] 更新。
+///
+/// 拆分的原因：此前两者共用 `unlockedAt`，导致「一直操作」等价于
+/// 「刚刚验证过」，高风险操作（导出全部密钥）可以在几小时前验证过的情况下执行。
 class MfaLockState {
   const MfaLockState({
     this.unlocked = false,
     this.authenticating = false,
-    this.unlockedAt,
+    this.authenticatedAt,
+    this.lastActivityAt,
     this.message,
   });
 
   final bool unlocked;
   final bool authenticating;
-  final DateTime? unlockedAt;
+
+  /// 最后一次身份验证成功的时间（仅内存，用于展示与新鲜度判断）。
+  final DateTime? authenticatedAt;
+
+  /// 最后一次有效用户操作的时间（仅内存，用于空闲锁定）。
+  final DateTime? lastActivityAt;
 
   /// 最近一次失败原因，仅用于界面提示。
   final String? message;
@@ -28,38 +47,60 @@ class MfaLockState {
   MfaLockState copyWith({
     bool? unlocked,
     bool? authenticating,
-    DateTime? Function()? unlockedAt,
+    DateTime? Function()? authenticatedAt,
+    DateTime? Function()? lastActivityAt,
     String? Function()? message,
   }) {
     return MfaLockState(
       unlocked: unlocked ?? this.unlocked,
       authenticating: authenticating ?? this.authenticating,
-      unlockedAt: unlockedAt != null ? unlockedAt() : this.unlockedAt,
+      authenticatedAt: authenticatedAt != null
+          ? authenticatedAt()
+          : this.authenticatedAt,
+      lastActivityAt: lastActivityAt != null
+          ? lastActivityAt()
+          : this.lastActivityAt,
       message: message != null ? message() : this.message,
     );
   }
 }
 
+/// 基于 [Stopwatch] 的单调时间源。
+///
+/// 系统时间（`DateTime.now()`）会被用户手动调整或 NTP 校正，
+/// 用它计算「会话已经多久」既不准确也给了绕过空闲锁定的机会
+/// （把系统时间往前调，会话就被无限延长）。[Stopwatch] 只随真实流逝时间前进。
+class _StopwatchMonotonicClock {
+  _StopwatchMonotonicClock() : _stopwatch = Stopwatch()..start();
+
+  final Stopwatch _stopwatch;
+
+  Duration elapsed() => _stopwatch.elapsed;
+}
+
 /// MFA 锁定与解锁会话服务。
 ///
-/// 安全约定（V3.3.1 加固）：
+/// 安全约定（V3.3.1 加固 / V3.4.1 时间拆分）：
 /// - 解锁状态只保存在内存，App 进入后台/重启立即失效；
 ///   生命周期事件走 [lockForBackground]，本机验证弹窗引起的短暂失焦不会中断验证；
 /// - 「是否已解锁」由本服务统一判定，UI 状态不能作为密钥访问依据；
 /// - 空闲超时由**主动定时器**触发锁定，不依赖用户再次进入页面；
 /// - 每次锁定都会递增 [sessionGeneration]，使所有进行中的异步验证、
 ///   密钥读取结果作废，避免「验证期间被锁定后旧结果又建立会话」；
-/// - 验证码的自动刷新**不会**续期，只有真实用户操作才调用 [touch]。
+/// - 验证码的自动刷新**不会**续期，只有真实用户操作才调用 [touch]；
+/// - 会话时长用**单调时钟**计算（[MfaMonotonicClock]），系统时间回拨无法延长会话。
 class MfaLockService {
   MfaLockService({
     required LocalAuthenticator authenticator,
     int idleSeconds = AppConstants.mfaDefaultIdleLockSeconds,
     DateTime Function()? clock,
     MfaIdleTimerFactory? idleTimerFactory,
+    MfaMonotonicClock? monotonicClock,
   }) : _authenticator = authenticator,
        _idleSeconds = idleSeconds,
        _clock = clock ?? DateTime.now,
-       _timerFactory = idleTimerFactory ?? _defaultTimerFactory;
+       _timerFactory = idleTimerFactory ?? _defaultTimerFactory,
+       _monotonic = monotonicClock ?? _StopwatchMonotonicClock().elapsed;
 
   /// 允许复用「刚刚验证过」的会话直接执行敏感操作的时间窗口。
   static const Duration freshAuthWindow = Duration(seconds: 60);
@@ -70,10 +111,17 @@ class MfaLockService {
   final LocalAuthenticator _authenticator;
   final DateTime Function() _clock;
   final MfaIdleTimerFactory _timerFactory;
+  final MfaMonotonicClock _monotonic;
 
   int _idleSeconds;
   Timer? _idleTimer;
   bool _disposed = false;
+
+  /// 真实身份验证成功时刻（单调时间）。
+  Duration? _authenticatedAtMono;
+
+  /// 最后一次有效用户操作时刻（单调时间）。
+  Duration? _lastActivityAtMono;
 
   /// 本次验证进行中是否收到过「App 失焦/进入后台」事件。
   ///
@@ -105,6 +153,20 @@ class MfaLockService {
   @visibleForTesting
   bool get hasIdleTimer => _idleTimer != null;
 
+  /// 距离上次真实身份验证已经过去的单调时间；从未验证时为 `null`。
+  @visibleForTesting
+  Duration? get authenticatedElapsed {
+    final at = _authenticatedAtMono;
+    return at == null ? null : _elapsedSince(at);
+  }
+
+  /// 距离上次用户操作的单调时间；会话未建立时为 `null`。
+  @visibleForTesting
+  Duration? get activityElapsed {
+    final at = _lastActivityAtMono;
+    return at == null ? null : _elapsedSince(at);
+  }
+
   void updateIdleSeconds(int seconds) {
     _idleSeconds = seconds.clamp(0, 3600);
     // 缩短空闲时间后立即按新规则重新评估，必要时直接锁定。
@@ -114,21 +176,22 @@ class MfaLockService {
   /// 当前是否存在有效的解锁会话（纯查询，不改变状态）。
   bool get isUnlocked {
     if (!state.value.unlocked) return false;
-    final unlockedAt = state.value.unlockedAt;
-    if (unlockedAt == null) return false;
+    final lastActivity = _lastActivityAtMono;
+    if (lastActivity == null) return false;
     if (_idleSeconds <= 0) return true;
-    return _clock().difference(unlockedAt).inSeconds < _idleSeconds;
+    return _elapsedSince(lastActivity) < Duration(seconds: _idleSeconds);
   }
 
-  /// 当前会话是否在 [freshAuthWindow] 内完成过身份验证。
+  /// 当前会话是否在 [freshAuthWindow] 内完成过**真实身份验证**。
   ///
-  /// 导出加密备份等高风险操作必须满足该条件，
-  /// 不能只依赖一个「尚未过期」的普通解锁会话。
+  /// 导出加密备份等高风险操作必须满足该条件。
+  /// 注意这里依据 [MfaLockState.authenticatedAt] 的单调副本判断，
+  /// 用户持续操作（[touch]）不会让它变新鲜。
   bool get hasFreshAuthentication {
     if (!isUnlocked) return false;
-    final unlockedAt = state.value.unlockedAt;
-    if (unlockedAt == null) return false;
-    return _clock().difference(unlockedAt) <= freshAuthWindow;
+    final authenticatedAt = _authenticatedAtMono;
+    if (authenticatedAt == null) return false;
+    return _elapsedSince(authenticatedAt) <= freshAuthWindow;
   }
 
   /// 校验解锁会话；失效时顺手置为锁定。
@@ -142,16 +205,17 @@ class MfaLockService {
 
   /// 记录一次真实的用户操作，重新开始空闲计时。
   ///
-  /// 只允许在已解锁且会话仍有效时调用。
-  /// 验证码的自动刷新（每秒重算）**不得**调用本方法，
-  /// 否则解锁会话会被无限延长。
+  /// **只更新活动时间，绝不刷新身份验证时间**（R03）：
+  /// 否则「一直点屏幕」就等于「刚刚验证过」，高风险操作的二次验证形同虚设。
+  /// 验证码的自动刷新（每秒重算）**不得**调用本方法。
   void touch() {
     if (!state.value.unlocked) return;
     if (!isUnlocked) {
       lock(message: '长时间未操作，验证器已自动锁定');
       return;
     }
-    _setState(state.value.copyWith(unlockedAt: () => _clock()));
+    _lastActivityAtMono = _monotonic();
+    _setState(state.value.copyWith(lastActivityAt: () => _clock()));
   }
 
   /// 主动锁定：页面退出、用户点击锁定、空闲超时、会话失效。
@@ -160,6 +224,7 @@ class MfaLockService {
     _sessionGeneration++;
     _backgroundedDuringAuth = false;
     _cancelIdleTimer();
+    _clearSessionTimes();
     state.value = MfaLockState(message: message);
   }
 
@@ -247,7 +312,14 @@ class MfaLockService {
     final interruptedByBackground = _backgroundedDuringAuth;
     _backgroundedDuringAuth = false;
     if (result.isSuccess) {
-      _setState(MfaLockState(unlocked: true, unlockedAt: _clock()));
+      final nowMono = _monotonic();
+      // 真实验证成功：认证时间与活动时间同时归零。
+      _authenticatedAtMono = nowMono;
+      _lastActivityAtMono = nowMono;
+      final now = _clock();
+      _setState(
+        MfaLockState(unlocked: true, authenticatedAt: now, lastActivityAt: now),
+      );
     } else {
       _setState(
         MfaLockState(
@@ -268,10 +340,26 @@ class MfaLockService {
     if (_disposed) return;
     _disposed = true;
     _cancelIdleTimer();
+    _clearSessionTimes();
     state.dispose();
   }
 
   // ------------------------------------------------------------ 内部方法
+
+  /// 单调时钟上距离 [at] 过去的时间。
+  ///
+  /// 单调源理论上不会倒退；真出现倒退（注入的测试时钟被回拨）时按 0 处理，
+  /// 不让计算出的「已过去时间」变成负数而误判会话新鲜。
+  Duration _elapsedSince(Duration at) {
+    final now = _monotonic();
+    if (now <= at) return Duration.zero;
+    return now - at;
+  }
+
+  void _clearSessionTimes() {
+    _authenticatedAtMono = null;
+    _lastActivityAtMono = null;
+  }
 
   bool _isAttemptCurrent(int attempt) =>
       !_disposed && attempt == _sessionGeneration;
@@ -286,11 +374,11 @@ class MfaLockService {
     _cancelIdleTimer();
     if (_disposed) return;
     if (!state.value.unlocked || _idleSeconds <= 0) return;
-    final unlockedAt = state.value.unlockedAt;
-    if (unlockedAt == null) return;
+    final lastActivity = _lastActivityAtMono;
+    if (lastActivity == null) return;
 
-    final elapsed = _clock().difference(unlockedAt);
-    final remaining = Duration(seconds: _idleSeconds) - elapsed;
+    final remaining =
+        Duration(seconds: _idleSeconds) - _elapsedSince(lastActivity);
     if (remaining <= Duration.zero) {
       _lockForIdle();
       return;
@@ -313,6 +401,7 @@ class MfaLockService {
     _sessionGeneration++;
     _backgroundedDuringAuth = false;
     _cancelIdleTimer();
+    _clearSessionTimes();
     state.value = const MfaLockState(message: '长时间未操作，验证器已自动锁定');
   }
 

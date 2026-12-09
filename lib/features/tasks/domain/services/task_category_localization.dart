@@ -47,15 +47,20 @@ class TaskCategoryLocalization {
   /// 执行记录里的分类快照：命中内置种子名时按当前语言显示，否则原样展示。
   ///
   /// 快照本身不回写数据库，历史记录仍保留用户当时看到的名称。
+  ///
+  /// V3.4.1（R06）修正：**不再**只凭中文名称在全表里比对。
+  /// 「名称相同」不等于「来自内置分类」——用户完全可以自建一个
+  /// 叫「SSL 证书」的分类，仅按名称匹配会把它错误地翻译成英文。
+  /// 现在的判定必须同时满足：
+  /// 1. 快照所属的 `category_id` 是内置稳定 ID；
+  /// 2. 快照名仍等于该 ID 的种子名（用户没改过内置分类名）。
+  /// 任一条件不成立就保留原始快照，绝不猜测。
   static String snapshotLabel(TaskInstance instance, AppLocalizations l10n) {
     final snapshot = instance.categoryNameSnapshot;
     if (snapshot == null || snapshot.isEmpty) return l10n.taskCategoryOtherName;
-    for (final entry in seedNames.entries) {
-      if (entry.value == snapshot) {
-        return _byId(entry.key, l10n, name: true) ?? snapshot;
-      }
-    }
-    return snapshot;
+    final seed = seedNames[instance.categoryId];
+    if (seed == null || seed != snapshot) return snapshot;
+    return _byId(instance.categoryId, l10n, name: true) ?? snapshot;
   }
 
   static String? _byId(String id, AppLocalizations l10n, {required bool name}) {

@@ -19,8 +19,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'ToolBox is a local-first personal utility suite that brings task management, a knowledge base, IT asset tracking, security verification and developer/network tools together in one app.';
 
   @override
-  String get appVersionName =>
-      'V3.4.0 Application identity and internationalization';
+  String get appVersionName => 'V3.4.1 Security hardening and i18n completion';
 
   @override
   String get commonOk => 'OK';
@@ -1087,4 +1086,560 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get taskCompleted => 'Marked as completed';
+
+  @override
+  String get notifChannelName => 'ToolBox reminders';
+
+  @override
+  String get notifChannelDescription =>
+      'Scheduled reminders for tasks and recurring checks';
+
+  @override
+  String get notifActionComplete => 'Mark done';
+
+  @override
+  String get notifActionSnooze => 'Remind later';
+
+  @override
+  String get notifActionOpen => 'View task';
+
+  @override
+  String get notifTestTitle => 'Test reminder';
+
+  @override
+  String get notifTestBody =>
+      'If you can see this notification, the local notification channel and permission are working.';
+
+  @override
+  String notifOverdueTitle(int count) {
+    return '$count tasks are overdue';
+  }
+
+  @override
+  String get notifOverdueBody =>
+      'Open the app to review and handle them. To avoid noise, overdue reminders are bundled into a single notification.';
+
+  @override
+  String notifPlannedAt(String time) {
+    return 'Scheduled: $time';
+  }
+
+  @override
+  String notifReconcileSummary(
+    int registered,
+    int deferred,
+    int cancelled,
+    int expired,
+    int waiting,
+    int failed,
+  ) {
+    return 'Registered $registered · deferred $deferred · cleaned $cancelled · expired $expired · waiting $waiting · failed $failed';
+  }
+
+  @override
+  String get notifHealthTitle => 'Reminder health check';
+
+  @override
+  String get notifHealthRefreshTip => 'Refresh';
+
+  @override
+  String get notifHealthLoading => 'Checking reminder status…';
+
+  @override
+  String get notifHealthLoadFailed => 'Check failed, please try again later';
+
+  @override
+  String get notifHealthRequestNoResult =>
+      'Request failed: no result from the system. Try again or enable it manually in system settings';
+
+  @override
+  String get notifSectionPermission => 'Permissions and system limits';
+
+  @override
+  String get notifSectionSchedule => 'Scheduling overview';
+
+  @override
+  String get notifSectionActions => 'Available actions';
+
+  @override
+  String get notifPermissionLabel => 'Notification permission';
+
+  @override
+  String get notifPermissionCheckFailed => 'Check failed, retry';
+
+  @override
+  String get notifPermissionOn => 'On';
+
+  @override
+  String get notifPermissionOff => 'Off';
+
+  @override
+  String get notifPermissionPlatformUnsupported =>
+      'Local notifications are not supported on this platform';
+
+  @override
+  String get notifExactAlarmLabel => 'Exact alarms';
+
+  @override
+  String get notifExactAlarmIos =>
+      'iOS uses system notifications and needs no extra permission';
+
+  @override
+  String get notifExactAlarmSdkOld => 'This system needs no extra permission';
+
+  @override
+  String get notifExactAlarmGranted => 'Granted';
+
+  @override
+  String get notifExactAlarmNotGranted =>
+      'Not granted, reminders may be delayed';
+
+  @override
+  String get notifBatteryLabel => 'Battery optimization';
+
+  @override
+  String get notifBatteryIosUnknown => 'Unknown (no such setting on iOS)';
+
+  @override
+  String get notifBatteryUnknown =>
+      'Unknown (cannot be detected on this device)';
+
+  @override
+  String get notifBatteryIgnored => 'Exempt from battery optimization';
+
+  @override
+  String get notifBatteryRestricted =>
+      'Restricted by battery optimization, reminders may be delayed';
+
+  @override
+  String get notifBackgroundLabel => 'Background restrictions';
+
+  @override
+  String get notifBackgroundUnknown =>
+      'Unknown (vendor background policy is not exposed by the system)';
+
+  @override
+  String get notifBackgroundRestricted =>
+      'The system restricts background activity';
+
+  @override
+  String get notifBackgroundUnrestricted => 'Not restricted';
+
+  @override
+  String get notifTimezoneLabel => 'Device time zone';
+
+  @override
+  String get notifSystemVersionLabel => 'System version';
+
+  @override
+  String get notifServiceLabel => 'Notification service';
+
+  @override
+  String get notifServiceReady => 'Initialized';
+
+  @override
+  String get notifServiceNotReady => 'Not initialized (reminders unavailable)';
+
+  @override
+  String get notifOpenTasksLabel => 'Unhandled tasks';
+
+  @override
+  String get notifRegisteredLabel => 'Registered notifications';
+
+  @override
+  String get notifWaitingLabel => 'Waiting to be scheduled';
+
+  @override
+  String get notifDeferredLabel => 'Deferred reminders';
+
+  @override
+  String get notifFailedLabel => 'Scheduling failures';
+
+  @override
+  String notifOpenTasksCount(int count) {
+    return '$count unhandled';
+  }
+
+  @override
+  String notifRegisteredCount(int count) {
+    return '$count (registered only, not proof of delivery)';
+  }
+
+  @override
+  String notifCountPlain(int count) {
+    return '$count';
+  }
+
+  @override
+  String notifDeferredCount(int count) {
+    return '$count (inexact)';
+  }
+
+  @override
+  String get notifLastSyncLabel => 'Last sync';
+
+  @override
+  String get notifNeverSynced => 'Not synced yet';
+
+  @override
+  String get notifSyncResultLabel => 'Sync result';
+
+  @override
+  String get notifNextReminderLabel => 'Next reminder';
+
+  @override
+  String get notifNoNextReminder => 'No reminder scheduled';
+
+  @override
+  String get notifRequestPermission => 'Request notification permission';
+
+  @override
+  String get notifBatteryWhitelist => 'Battery optimization whitelist';
+
+  @override
+  String get notifOpenSettings => 'Open notification settings';
+
+  @override
+  String get notifSendTest => 'Send test notification';
+
+  @override
+  String get notifRepairNow => 'Repair now';
+
+  @override
+  String notifFailureLogCount(int count) {
+    return 'Scheduling failures ($count)';
+  }
+
+  @override
+  String get notifPermissionVsExactHint =>
+      'Notification permission and exact alarms are different: the former controls whether notifications can be posted, the latter decides whether they arrive on time. Android 12 and below need no exact alarm permission.';
+
+  @override
+  String get notifRegisteredDisclaimer =>
+      '\"Registered\" only means the notification has been handed to the system; it is not proof of delivery. After a force stop, vendor background cleanup, revoked notification permission or a revoked exact alarm permission, reminders may be delayed or never delivered. On iOS the pending notification limit is 64 when the app has not been opened for a long time, so this app keeps the nearest 60 and schedules them on a rolling basis.';
+
+  @override
+  String get notifPermissionGrantedToast => 'Notification permission enabled';
+
+  @override
+  String get notifPermissionDeniedToast =>
+      'Notification permission not granted, please enable it manually in system settings';
+
+  @override
+  String get notifBatterySettingsOpenedToast =>
+      'Opened battery optimization settings';
+
+  @override
+  String get notifBatterySettingsManualToast =>
+      'This device cannot open it automatically, please allow background activity manually in system settings';
+
+  @override
+  String notifOpenSettingsFailed(String app) {
+    return 'Cannot open settings automatically. Go to System settings → Notifications → $app';
+  }
+
+  @override
+  String get notifTestSentToast =>
+      'Test notification sent. If you do not see it, check notification permission and Do Not Disturb';
+
+  @override
+  String notifRepairPartial(int failed) {
+    return 'Repair finished, $failed still failing';
+  }
+
+  @override
+  String notifRepaired(String summary) {
+    return 'Notifications recalibrated: $summary';
+  }
+
+  @override
+  String get notifRepairFailed => 'Repair failed, please try again later';
+
+  @override
+  String get notifFailureLogTitle => 'Scheduling failures';
+
+  @override
+  String get notifNoFailures => 'No scheduling failures recorded';
+
+  @override
+  String notifFailureLine(String time, int count) {
+    return 'Reminder $time · failed $count times';
+  }
+
+  @override
+  String get notifRetryPermissionCheck => 'Retry permission check';
+
+  @override
+  String get notifExactAlarmGrantedButton => 'Exact alarms granted';
+
+  @override
+  String get notifOpeningSettings => 'Opening system settings…';
+
+  @override
+  String get notifRequestAlarmPermission => 'Request exact alarm permission';
+
+  @override
+  String get notifExactAlarmNoNeedPlatform =>
+      'This platform needs no exact alarm permission';
+
+  @override
+  String get notifExactAlarmNoNeedSdk =>
+      'This system (Android 12 or below) needs no extra permission';
+
+  @override
+  String get notifExactAlarmAlreadyOn =>
+      'Exact alarm permission is already enabled';
+
+  @override
+  String get notifExactAlarmJustOn =>
+      'Exact alarm permission enabled, recalibrating reminders';
+
+  @override
+  String get notifExactAlarmStillOff =>
+      'Exact alarm permission is still off, so reminders may be delayed. Tap again, or enable it in system settings';
+
+  @override
+  String get notifExactAlarmOpenedSettings =>
+      'The system permission page is open; it refreshes automatically when you return. If it still reports as off, check it manually in system settings';
+
+  @override
+  String get notifExactAlarmAppDetails =>
+      'The app details page is open. Allow \"Alarms & reminders\" manually; the path may differ between vendors';
+
+  @override
+  String get notifExactAlarmUnavailable =>
+      'Cannot open the system permission page. Go to Settings → Apps → ToolBox → Permissions and allow alarms & reminders';
+
+  @override
+  String get notifInitFailed =>
+      'Notification service failed to initialize; reminders may not work';
+
+  @override
+  String get notifScheduleFailed =>
+      'Failed to register the reminder, please check notification permission';
+
+  @override
+  String get notifTimePassed =>
+      'The reminder time has passed, cannot register a notification';
+
+  @override
+  String get notifTestFailed =>
+      'Failed to send the test notification, please check notification permission';
+
+  @override
+  String get notifErrorExactAlarmDegraded =>
+      'Exact alarm permission is missing, the system may deliver the reminder late';
+
+  @override
+  String get mfaBackupTitle => 'Encrypted backup and restore';
+
+  @override
+  String get mfaBackupIntro =>
+      'The authenticator backup is fully independent from the regular data backup. The file is encrypted with AES-256-GCM and the password is held by you only; this app never stores it, and a lost password cannot be recovered. Export a fresh backup after switching devices.';
+
+  @override
+  String get mfaBackupExportSection => 'Export encrypted backup';
+
+  @override
+  String get mfaBackupPasswordLabel => 'Backup password';
+
+  @override
+  String get mfaBackupPasswordHint =>
+      'At least 8 characters, mixing upper and lower case, digits and symbols';
+
+  @override
+  String get mfaBackupPasswordConfirmLabel => 'Repeat password';
+
+  @override
+  String get mfaBackupExportAction => 'Export encrypted backup';
+
+  @override
+  String get mfaBackupPasswordTooShort =>
+      'The backup password must be at least 8 characters';
+
+  @override
+  String get mfaBackupPasswordMismatch => 'The two passwords do not match';
+
+  @override
+  String get mfaBackupConfirmExportTitle => 'Export authenticator backup';
+
+  @override
+  String get mfaBackupConfirmExportMessage =>
+      'The backup file contains your MFA secrets. Anyone who has this file and the password can generate verification codes. A lost password cannot be recovered and this app does not store it.';
+
+  @override
+  String get mfaBackupConfirmExportAction => 'I understand, export';
+
+  @override
+  String get mfaBackupExportedToast => 'Backup exported';
+
+  @override
+  String get mfaBackupExportedTitle =>
+      'The backup file has been saved to the app\'s private directory';
+
+  @override
+  String get mfaBackupCopyPath => 'Copy path';
+
+  @override
+  String get mfaBackupPathCopied => 'Path copied';
+
+  @override
+  String get mfaBackupTransferHint =>
+      'Move the file to a safe place (such as an encrypted USB drive) and delete the extra copies on this device.';
+
+  @override
+  String get mfaBackupImportSection => 'Restore from backup';
+
+  @override
+  String get mfaBackupPickFile => 'Choose backup file';
+
+  @override
+  String get mfaBackupPickFileDialog => 'Choose authenticator backup file';
+
+  @override
+  String get mfaBackupFileInfoTitle => 'File information';
+
+  @override
+  String get mfaBackupFormatVersion => 'Format version';
+
+  @override
+  String get mfaBackupAppVersion => 'App version';
+
+  @override
+  String get mfaBackupCreatedAt => 'Created at';
+
+  @override
+  String get mfaBackupAccountCount => 'Accounts';
+
+  @override
+  String get mfaBackupFileSize => 'File size';
+
+  @override
+  String get mfaBackupPasswordRequired => 'Please enter the backup password';
+
+  @override
+  String get mfaBackupDecryptAction => 'Decrypt and restore';
+
+  @override
+  String get mfaBackupImportDoneTitle => 'Restore finished';
+
+  @override
+  String get mfaBackupImportDoneAction => 'Got it';
+
+  @override
+  String get mfaBackupVerifyToExport =>
+      'Verify your identity to export the authenticator backup';
+
+  @override
+  String get mfaBackupVerifyToImport =>
+      'Verify your identity to restore the authenticator backup';
+
+  @override
+  String get commonListSeparator => ', ';
+
+  @override
+  String errAiOutboundBlocked(String kinds) {
+    return 'The content contains what looks like an authentication credential ($kinds). Sending has been blocked to avoid leaking it. Please remove the link, key or private key and try again.';
+  }
+
+  @override
+  String get errAiKeyInvalid =>
+      'The API key is invalid or has no access, please check the configuration';
+
+  @override
+  String get errAiQuotaExhausted =>
+      'Insufficient balance, please top up and try again';
+
+  @override
+  String get errAiRateLimited =>
+      'Too many requests or the quota is limited, please try again later';
+
+  @override
+  String get errAiEndpointNotFound =>
+      'The endpoint or model does not exist, please check the base URL and model name';
+
+  @override
+  String errAiServerUnavailable(String status) {
+    return 'The AI service is temporarily unavailable ($status), please try again later';
+  }
+
+  @override
+  String get errAiServerError => 'The AI service returned an error';
+
+  @override
+  String get errAiTimeout =>
+      'The AI request timed out, please check the network or increase the timeout';
+
+  @override
+  String get errAiNetwork =>
+      'Cannot reach the AI service, please check the network and base URL';
+
+  @override
+  String get errAiCancelled => 'Generation stopped';
+
+  @override
+  String get errAiFailed => 'AI request failed, please try again later';
+
+  @override
+  String get errAiBadResponse => 'The AI service returned unrecognizable data';
+
+  @override
+  String get errAiNoChoices => 'The AI service did not return a valid reply';
+
+  @override
+  String get errAiEmptyStream => 'The AI service did not return a data stream';
+
+  @override
+  String get errAiNoReply =>
+      'The AI did not produce a reply after several queries, please rephrase and try again';
+
+  @override
+  String get errAiStreamNotSupported =>
+      'The AI service does not support streaming';
+
+  @override
+  String errDbVersionDowngrade(String file, String code) {
+    return 'The local database version (v$file) is newer than this app (v$code). Install the newer version to open it; existing data is kept as is.';
+  }
+
+  @override
+  String errDbVersionMissingMigration(String file, String code) {
+    return 'Cannot upgrade the local database from v$file to v$code because a migration is missing. Existing data is kept as is.';
+  }
+
+  @override
+  String get errMfaLocked =>
+      'The authenticator is locked, please verify your identity first';
+
+  @override
+  String get errMfaSecretMissing =>
+      'The local secret is missing, so this account cannot generate codes. Re-enter it or restore from an encrypted backup';
+
+  @override
+  String get errMfaExportNeedsReauth =>
+      'Exporting all secrets is a high-risk operation, please verify your identity again';
+
+  @override
+  String get errMfaExportSessionExpired =>
+      'Identity verification expired during export, please verify again and retry';
+
+  @override
+  String mfaImportRestored(int count) {
+    return 'Restored $count accounts';
+  }
+
+  @override
+  String mfaImportSkipped(int count) {
+    return 'skipped $count duplicates';
+  }
+
+  @override
+  String mfaImportFailed(int count) {
+    return '$count failed';
+  }
+
+  @override
+  String mfaImportFavorites(int count) {
+    return '$count favorites not applied';
+  }
 }

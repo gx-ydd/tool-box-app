@@ -21,6 +21,12 @@ class StorageKeys {
   static const String notificationLastReconcileSummary =
       'notification.last_reconcile_summary';
 
+  /// 最近一次注册通知时使用的界面语言。
+  ///
+  /// 语言切换后，系统里已注册的未来通知仍然是旧语言（通知正文由系统侧渲染，
+  /// 无法改写），因此对账发现该标记与当前语言不一致时会重新注册一轮。
+  static const String notificationLocaleTag = 'notification.locale_tag';
+
   // ------------------------------------------------------------ 工作页
 
   static const String workspaceShowOverview = 'workspace.show_overview';

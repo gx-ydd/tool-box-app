@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/exceptions/app_exception.dart';
+import '../../../core/localization/app_error_messages.dart';
 import '../../../core/security/ai_outbound_guard.dart';
 import '../../../core/utils/logger_utils.dart';
 import '../data/models/ai_config.dart';
@@ -134,6 +135,7 @@ class AiChatEngine {
         throw const AppException(
           AppErrorType.server,
           'AI 多次查询后仍未生成回复，请换一种问法重试',
+          code: AppErrorMessages.aiNoReply,
         );
       }
       return lastContent;
