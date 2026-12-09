@@ -10,7 +10,7 @@ developer/network toolbox in a single offline-capable application. Tasks, execut
 records, chat history, assets and knowledge documents are stored in a local SQLite
 database on the device. No account, no sign-up, no first-party backend.
 
-- **Version:** `3.4.1` — Security hardening and i18n completion
+- **Version:** `3.4.2` — Second-audit boundary fixes
 - **Application ID / Bundle ID:** `io.github.zgx.toolbox`
 - **Dart package name:** `zodiac` (kept for source compatibility, see
   [Package migration](#package-migration))

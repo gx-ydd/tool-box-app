@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zodiac/core/localization/app_l10n.dart';
 import 'package:zodiac/features/tasks/data/models/repeat_type.dart';
 import 'package:zodiac/features/tasks/data/models/task_instance.dart';
+import 'package:zodiac/features/tasks/domain/services/notification_reconcile_service.dart';
 
 import 'helpers/test_env.dart';
 
@@ -131,5 +132,26 @@ void main() {
     expect(env.notifications.scheduled, hasLength(1));
     final pending = await env.instanceDao.findOpen();
     expect(pending.single.notificationStatus, NotificationStatus.scheduled);
+  });
+
+  test('并发请求拿到本轮真实结果，不用上一轮的 lastResult 冒充', () async {
+    final now = DateTime.now();
+    await env.service.createTask(
+      title: '并发结果任务',
+      reminderAt: now.add(const Duration(hours: 1)),
+      repeatType: RepeatType.none,
+    );
+
+    final first = env.reconcileService.reconcile();
+    await Future<void>.delayed(Duration.zero);
+    final second = env.reconcileService.reconcile();
+    final results = await Future.wait(<Future<NotificationReconcileResult>>[
+      first,
+      second,
+    ]);
+
+    // F07：等待方必须拿到同一轮的真实结果，而不是缓存里的上一轮。
+    expect(identical(results[0], results[1]), isTrue);
+    expect(results[1].total, greaterThan(0));
   });
 }

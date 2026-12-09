@@ -117,7 +117,11 @@ class NotificationReconcileService {
   final DateTime Function() _clock;
   final int _maxScheduled;
 
-  bool _running = false;
+  /// 正在执行的对账任务。
+  ///
+  /// V3.4.2（F07）：并发调用不再返回 `lastResult`（那是**上一轮**的结果，
+  /// 会让调用方以为本次请求已经完成），而是等待同一轮的真实结果。
+  Future<NotificationReconcileResult>? _inFlight;
 
   /// 对账进行中又有新的触发（启动/回前台/任务变更几乎同时发生）。
   ///
@@ -125,7 +129,15 @@ class NotificationReconcileService {
   /// 却没有重新注册」；因此记为待补跑，本轮结束后立刻再跑一次。
   bool _rerunRequested = false;
 
+  /// 单次调用最多补跑轮数。
+  ///
+  /// 语言与任务可能在两轮之间反复变化，补跑必须有上限，
+  /// 否则调用方会陷入「永远跑不完」的循环（F07-4）。
+  static const int maxRerunRounds = 3;
+
   /// 最近一次对账结果（内存缓存，供页面即时展示）。
+  ///
+  /// 注意：它只用于**展示**，不得作为并发请求的返回值。
   NotificationReconcileResult? lastResult;
 
   /// 最近一次对账时间（持久化在 shared_preferences，重启后仍可展示）。
@@ -146,28 +158,56 @@ class NotificationReconcileService {
   ///
   /// [catchUp] 为 `true` 时，若本次发现有提醒已错过，会发送一条逾期汇总通知
   /// （固定 ID，最多一条），避免启动时弹出大量历史提醒。
+  ///
+  /// 并发语义（F07）：
+  /// - 已有对账在跑时，本次触发只登记「待补跑」，调用方等待**同一轮**的
+  ///   真实结果，而不是拿到上一轮的 `lastResult`；
+  /// - 补跑会重新读取时钟与任务状态，不会复用第一次调用的时间快照；
+  /// - 补跑轮数有上限，避免语言/任务反复变化导致无限循环。
   Future<NotificationReconcileResult> reconcile({
     DateTime? now,
     bool catchUp = true,
-  }) async {
-    final current = now ?? _clock();
-    // 防重入：启动、恢复前台、任务变更可能几乎同时触发。
-    if (_running) {
+  }) {
+    final running = _inFlight;
+    if (running != null) {
       _rerunRequested = true;
-      return lastResult ?? NotificationReconcileResult(checkedAt: current);
+      return running;
     }
-    _running = true;
+    final future = _runReconcileLoop(now: now, catchUp: catchUp);
+    _inFlight = future;
+    return future.whenComplete(() {
+      if (identical(_inFlight, future)) _inFlight = null;
+    });
+  }
+
+  Future<NotificationReconcileResult> _runReconcileLoop({
+    DateTime? now,
+    required bool catchUp,
+  }) async {
     var rerun = false;
+    var rounds = 0;
+    var result = NotificationReconcileResult(checkedAt: now ?? _clock());
     try {
-      NotificationReconcileResult result;
-      do {
+      while (true) {
         _rerunRequested = false;
-        result = await _reconcileOnce(current: current, catchUp: catchUp);
-        if (_rerunRequested) rerun = true;
-      } while (_rerunRequested);
+        rounds++;
+        // 每轮重新取时间：补跑必须基于「现在」，而不是第一次调用的快照。
+        result = await _reconcileOnce(
+          current: now ?? _clock(),
+          catchUp: catchUp,
+        );
+        if (!_rerunRequested) break;
+        rerun = true;
+        if (rounds >= maxRerunRounds) {
+          LoggerUtils.w('通知对账连续补跑 $rounds 轮，已达上限，剩余变更留待下次触发');
+          break;
+        }
+      }
       return rerun ? _copyWithRerun(result) : result;
     } finally {
-      _running = false;
+      // 提前释放，避免「结果已算完、whenComplete 还没跑」的窗口里
+      // 新请求被丢弃。
+      _inFlight = null;
     }
   }
 
@@ -289,12 +329,15 @@ class NotificationReconcileService {
     // 既不会留下旧语言通知，也不会出现重复注册。
     final exactAllowed = await _notificationService
         .canScheduleExactNotifications();
-    final localeTag = AppL10n.locale.toLanguageTag();
+    // 本轮语言快照：同一轮内所有判断都以它为准，避免前半段按旧语言、
+    // 后半段按新语言注册（F06-3）。
+    final roundLocaleTag = AppL10n.locale.toLanguageTag();
     final storedLocaleTag = _storageService.getString(
       StorageKeys.notificationLocaleTag,
     );
-    final languageChanged =
-        storedLocaleTag != null && storedLocaleTag != localeTag;
+    // 关键修复（F06-1）：旧版本没有语言标记（`null`）时必须视为「需要同步」。
+    // 否则升级后系统里已注册的旧语言通知永远不会被重排。
+    final languageChanged = storedLocaleTag != roundLocaleTag;
     for (
       var index = 0;
       index < window.length && index < _maxScheduled;
@@ -381,13 +424,26 @@ class NotificationReconcileService {
         ? futureTotal - _maxScheduled
         : 0;
 
-    // 本轮所有窗口内通知已按当前语言重排，记录标记避免每轮重复重排。
-    // 只在确实存在窗口记录时写入，避免空库也占用标记。
-    if (languageChanged || storedLocaleTag == null) {
+    // 本轮结束后再确认语言是否稳定（F06-4）：
+    // - 期间又切换了语言 → 不能把这一轮标记为「已按当前语言同步」，
+    //   请求补跑，让下一轮用新的稳定语言重排；
+    // - 本轮有注册失败 → 同样不写标记，下一轮会重新尝试（F06-5/10）。
+    //
+    // 原生限制：通知标题/正文/按钮在**注册时**就固化了，因此这里只重排
+    // 「未来的、尚未投递」的通知；Android 通知渠道名（`channelId` 对应的
+    // 渠道显示名）在渠道创建后无法改写，iOS 已投递通知也无法回溯翻译。
+    final finalLocaleTag = AppL10n.locale.toLanguageTag();
+    final languageStable = finalLocaleTag == roundLocaleTag;
+    if (!languageStable) {
+      _rerunRequested = true;
+      LoggerUtils.i('通知对账期间语言发生变化，安排补跑');
+    } else if (storedLocaleTag != roundLocaleTag && failed == 0) {
       await _storageService.setString(
         StorageKeys.notificationLocaleTag,
-        localeTag,
+        roundLocaleTag,
       );
+    } else if (failed > 0) {
+      LoggerUtils.w('通知注册仍有失败，保留语言标记以便下一轮重新同步');
     }
 
     if (catchUp && missed > 0 && overdue > 0) {

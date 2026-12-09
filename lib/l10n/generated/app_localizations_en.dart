@@ -1642,4 +1642,81 @@ class AppLocalizationsEn extends AppLocalizations {
   String mfaImportFavorites(int count) {
     return '$count favorites not applied';
   }
+
+  @override
+  String restoreSummaryImported(int count) {
+    return 'Merged $count records';
+  }
+
+  @override
+  String restoreSummarySkipped(int count) {
+    return 'skipped $count existing';
+  }
+
+  @override
+  String restoreSummaryFilesRestored(int count) {
+    return 'restored $count attachments';
+  }
+
+  @override
+  String restoreSummaryFilesSkipped(int count) {
+    return '$count attachments already present';
+  }
+
+  @override
+  String restoreSummaryFilesFailed(int count) {
+    return '$count attachments failed';
+  }
+
+  @override
+  String restoreSummaryFilesConflict(int count) {
+    return '$count attachment conflicts (local files kept)';
+  }
+
+  @override
+  String get restoreSummaryNotificationsPending => 'reminders awaiting re-sync';
+
+  @override
+  String get restoreSummaryFtsPending => 'search index awaiting rebuild';
+
+  @override
+  String get restoreSummaryPartial => 'partially successful, see details';
+
+  @override
+  String restoreWarningAttachmentsFailed(int count) {
+    return '$count attachments could not be written; the related documents may be temporarily unavailable';
+  }
+
+  @override
+  String restoreWarningAttachmentConflicts(int count) {
+    return '$count attachments differ from existing local files, which were kept; handle manually if you need the backup copies';
+  }
+
+  @override
+  String get restoreWarningFtsFailed =>
+      'Failed to rebuild the knowledge full-text index; search may be incomplete (retried on next launch)';
+
+  @override
+  String get restoreWarningNotifications =>
+      'Backup data restored, but local reminders need re-syncing (calibrate manually in settings)';
+
+  @override
+  String get errMfaReplaceInProgress =>
+      'This account is already changing its key, please try again later';
+
+  @override
+  String get errMfaReplaceStale =>
+      'The account was modified by another operation, please refresh and try again';
+
+  @override
+  String get errMfaAccountDeleted =>
+      'The account has been deleted, its key cannot be replaced';
+
+  @override
+  String get errMfaSecretReplaceFailed =>
+      'Failed to save the new key. The original key is unchanged; check the system secure storage and retry';
+
+  @override
+  String get errMfaParamCommitFailed =>
+      'Failed to update the account parameters. The original key and parameters are still valid, please retry';
 }

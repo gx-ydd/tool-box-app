@@ -775,5 +775,79 @@
         "type": "int"
       }
     }
-  }
+  },
+  "restoreSummaryImported": "Merged {count} records",
+  "@restoreSummaryImported": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "restoreSummarySkipped": "skipped {count} existing",
+  "@restoreSummarySkipped": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "restoreSummaryFilesRestored": "restored {count} attachments",
+  "@restoreSummaryFilesRestored": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "restoreSummaryFilesSkipped": "{count} attachments already present",
+  "@restoreSummaryFilesSkipped": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "restoreSummaryFilesFailed": "{count} attachments failed",
+  "@restoreSummaryFilesFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "restoreSummaryFilesConflict": "{count} attachment conflicts (local files kept)",
+  "@restoreSummaryFilesConflict": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "restoreSummaryNotificationsPending": "reminders awaiting re-sync",
+  "restoreSummaryFtsPending": "search index awaiting rebuild",
+  "restoreSummaryPartial": "partially successful, see details",
+  "restoreWarningAttachmentsFailed": "{count} attachments could not be written; the related documents may be temporarily unavailable",
+  "@restoreWarningAttachmentsFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "restoreWarningAttachmentConflicts": "{count} attachments differ from existing local files, which were kept; handle manually if you need the backup copies",
+  "@restoreWarningAttachmentConflicts": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "restoreWarningFtsFailed": "Failed to rebuild the knowledge full-text index; search may be incomplete (retried on next launch)",
+  "restoreWarningNotifications": "Backup data restored, but local reminders need re-syncing (calibrate manually in settings)",
+  "errMfaReplaceInProgress": "This account is already changing its key, please try again later",
+  "errMfaReplaceStale": "The account was modified by another operation, please refresh and try again",
+  "errMfaAccountDeleted": "The account has been deleted, its key cannot be replaced",
+  "errMfaSecretReplaceFailed": "Failed to save the new key. The original key is unchanged; check the system secure storage and retry",
+  "errMfaParamCommitFailed": "Failed to update the account parameters. The original key and parameters are still valid, please retry"
 }

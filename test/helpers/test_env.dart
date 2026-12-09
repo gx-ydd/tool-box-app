@@ -1,5 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:zodiac/core/constants/storage_keys.dart';
+import 'package:zodiac/core/localization/app_l10n.dart';
 import 'package:zodiac/core/utils/logger_utils.dart';
 import 'package:zodiac/core/database/app_database.dart';
 import 'package:zodiac/core/exceptions/app_exception.dart';
@@ -47,6 +49,12 @@ class FakeNotificationService extends NotificationService {
   bool failNextSchedule = false;
   bool exactAllowed = true;
 
+  /// 每次成功注册后的回调：测试可在此切换语言，构造「同步过程中语言又变了」。
+  void Function(int id)? onSchedule;
+
+  /// `pendingNotifications` 被调用次数（每轮对账调用一次，用于统计轮数）。
+  int pendingQueries = 0;
+
   @override
   Future<bool> schedule({
     required int id,
@@ -61,6 +69,7 @@ class FakeNotificationService extends NotificationService {
     }
     scheduled[id] = when;
     scheduledPayloads[id] = instanceId;
+    onSchedule?.call(id);
     return exactAllowed;
   }
 
@@ -73,6 +82,7 @@ class FakeNotificationService extends NotificationService {
 
   @override
   Future<List<ScheduledNotificationInfo>> pendingNotifications() async {
+    pendingQueries++;
     return scheduled.entries
         .map(
           (entry) => ScheduledNotificationInfo(
@@ -183,6 +193,13 @@ Future<TestEnv> createTestEnv() async {
   );
 
   final storageService = await StorageService.create();
+  // 语言标记默认视为「已按当前语言同步」：大多数用例不关心首次语言同步，
+  // 统一预置可避免每轮对账都被当成语言变化而重排通知。
+  // 语言相关用例会自行改写或清空该标记（F06）。
+  await storageService.setString(
+    StorageKeys.notificationLocaleTag,
+    AppL10n.locale.toLanguageTag(),
+  );
   final reconcileService = NotificationReconcileService(
     instanceDao: instanceDao,
     scheduler: reminderScheduler,

@@ -35,7 +35,18 @@ class _NotificationCoordinatorState
   StreamSubscription<NotificationTap>? _subscription;
   StreamSubscription<TaskChangeEvent>? _changeSubscription;
   Timer? _reconcileTimer;
-  bool _recovering = false;
+
+  /// 正在执行的恢复任务（含补跑）。
+  ///
+  /// V3.4.2（F07）：恢复期间收到的新请求不再被丢弃，而是登记待补跑；
+  /// 等待结果的调用方拿到的是**本次**这一轮的真实状态，而不是旧结果。
+  Future<void>? _recoveryTask;
+
+  /// 恢复期间又收到了新触发（任务变更 / 回前台 / 通知点击）。
+  bool _recoveryQueued = false;
+
+  /// 单次恢复最多补跑轮数，避免任务高频变化导致无限循环（F07-4）。
+  static const int _maxRecoveryRounds = 3;
 
   /// 中断附件续写只需在本次进程内做一次（幂等，但没必要每次回前台都扫盘）。
   bool _attachmentRecoveryDone = false;
@@ -92,9 +103,45 @@ class _NotificationCoordinatorState
   }
 
   /// 补齐执行记录并校准系统通知。
-  Future<void> _recover() async {
-    if (_recovering || !mounted) return;
-    _recovering = true;
+  ///
+  /// 并发语义（F07）：
+  /// - 已有恢复在跑时，新请求**登记为待补跑**而不是直接返回；
+  /// - 本轮结束后若还有待处理请求，立即按最新时间与任务状态再跑一轮；
+  /// - 补跑有轮数上限，`_recoveryQueued` 的变更不会无限放大；
+  /// - 等待方得到的是同一轮的真实完成状态，不会用旧 `lastResult` 冒充。
+  Future<void> _recover() {
+    final running = _recoveryTask;
+    if (running != null) {
+      _recoveryQueued = true;
+      return running;
+    }
+    final future = _runRecoveryLoop();
+    _recoveryTask = future;
+    return future.whenComplete(() {
+      if (identical(_recoveryTask, future)) _recoveryTask = null;
+    });
+  }
+
+  Future<void> _runRecoveryLoop() async {
+    var rounds = 0;
+    try {
+      while (true) {
+        _recoveryQueued = false;
+        rounds++;
+        await _recoverOnce();
+        if (!_recoveryQueued || !mounted) break;
+        if (rounds >= _maxRecoveryRounds) {
+          LoggerUtils.w('通知恢复连续补跑 $rounds 轮，已达上限，剩余变更留待下次触发');
+          break;
+        }
+        // 补跑不重新去抖：变更已经发生，延迟只会让状态更旧。
+      }
+    } finally {
+      _recoveryTask = null;
+    }
+  }
+
+  Future<void> _recoverOnce() async {
     try {
       if (!_attachmentRecoveryDone) {
         _attachmentRecoveryDone = true;
@@ -104,6 +151,7 @@ class _NotificationCoordinatorState
             .read(businessBackupServiceProvider)
             .recoverInterruptedAttachments();
       }
+      // 每一轮都重新读取当前时间与任务状态：补跑不能复用上一轮的快照。
       await ref.read(taskServiceProvider).recoverOnStartup();
       // App 可能已在恢复过程中退出：此时再 invalidate / refresh 会把已失活的
       // 订阅者标记为脏，触发「dirty widget in the wrong build scope」。
@@ -112,8 +160,6 @@ class _NotificationCoordinatorState
       await ref.read(pendingTasksProvider.notifier).refresh();
     } on Object catch (error, stackTrace) {
       LoggerUtils.e('恢复通知调度失败', error: error, stackTrace: stackTrace);
-    } finally {
-      _recovering = false;
     }
   }
 

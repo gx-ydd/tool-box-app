@@ -133,14 +133,21 @@ class AiOutboundInspection {
 
 /// AI 出站数据安全检查。
 ///
-/// 安全边界（V3.3.1）：
+/// 安全边界（V3.3.1 / V3.4.2）：
 /// 1. 不依赖单一正则：多类凭证分别匹配，并区分「普通数字」与「动态验证码」；
 /// 2. 所有发送到模型的消息都经过 [sanitizeMessages]，包括聊天历史、
 ///    System Prompt、OCR 业务数据与工具返回值；
 /// 3. 用户输入命中明确凭证时阻止发送；系统数据只脱敏并记录类型；
 /// 4. API Key 只作为 HTTP Authorization 头由客户端携带，
 ///    不进入消息正文、工具结果或日志；
-/// 5. 日志只输出凭证类型与数量，不输出任何片段原文。
+/// 5. 日志只输出凭证类型与数量，不输出任何片段原文；
+/// 6. 结构化内容（JSON 对象/数组、Markdown 代码块里的 JSON、工具参数、
+///    厂商扩展字段、Schema 实际值）走同一套字段级检查，处理后仍是合法 JSON。
+///
+/// **能力边界（不要对外宣称更强）**：这里识别的是「已知形状」的凭证
+/// ——验证器链接、PEM 私钥、Bearer/Basic 头、JWT、常见厂商 Key 前缀、
+/// 敏感字段名、常见赋值格式。自定义/私有格式、加密后的凭证、图片里的文字
+/// 都不在识别范围内；未命中的内容会被原样外发。
 class AiOutboundGuard {
   AiOutboundGuard._();
 
@@ -151,6 +158,10 @@ class AiOutboundGuard {
   static String maskPreview(String value) => '已屏蔽(len=${value.length})';
 
   /// 检查并脱敏一段文本。
+  ///
+  /// 统一入口：结构化片段（JSON 对象/数组）按字段名 + 字段值检查，
+  /// 纯文本片段才走模式扫描。这样「聊天里粘贴的 JSON」与「工具参数 JSON」
+  /// 走的是同一套规则，不会出现两套互相不一致的脱敏实现（F01/F02）。
   static AiOutboundInspection inspect(
     String text, {
     AiOutboundOrigin origin = AiOutboundOrigin.businessData,
@@ -162,9 +173,24 @@ class AiOutboundGuard {
         findings: const <SensitiveFinding>[],
       );
     }
+    final findings = <SensitiveFinding>[];
+    final output = _sanitizeText(text, origin, findings);
+    return AiOutboundInspection(
+      originalLength: text.length,
+      text: output,
+      findings: List<SensitiveFinding>.unmodifiable(findings),
+    );
+  }
+
+  /// 纯文本模式扫描：只处理非结构化片段。
+  static String _scanText(
+    String text,
+    AiOutboundOrigin origin,
+    List<SensitiveFinding>? findings,
+  ) {
+    if (text.isEmpty) return text;
 
     var output = text;
-    final findings = <SensitiveFinding>[];
     final blocking = origin.blocksOnCredential;
 
     void apply(
@@ -176,7 +202,7 @@ class AiOutboundGuard {
       final matches = pattern.allMatches(output).toList(growable: false);
       if (matches.isEmpty) return;
       for (final match in matches) {
-        findings.add(
+        findings?.add(
           SensitiveFinding(
             kind: kind,
             maskedPreview: maskPreview(match.group(0) ?? ''),
@@ -234,35 +260,66 @@ class AiOutboundGuard {
     );
 
     // 6. 密钥字段赋值：区分 MFA 密钥与通用 secret。
+    //
+    // 覆盖 JSON / YAML / .env / 配置文件 / 命令行四种写法（V3.4.2）：
+    // - 键名可被引号包裹：`"api_key": "..."`；
+    // - 值可被引号包裹并包含空格、单引号等特殊符号：
+    //   `password: 'my secret pass'`、`PWD="a b#c"`；
+    // - 未加引号时退回「非空白连续片段」，兼容 `export TOKEN=abc`。
+    // 用非捕获组包住备选分支：否则分组编号整体后移，
+    // `\3` 会指向分隔符而不是引号，带引号的值永远匹配不到（V3.4.2）。
+    const assignmentKeys =
+        r'(?:totp[_-]?secret|mfa[_-]?secret|otp[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|secret|password|passwd|pwd)';
+
+    void recordAssignment(RegExpMatch match) {
+      final key = (match.group(1) ?? '').toLowerCase();
+      final isMfa =
+          key.contains('totp') || key.contains('mfa') || key.contains('otp');
+      findings?.add(
+        SensitiveFinding(
+          kind: isMfa
+              ? SensitiveCredentialKind.mfaSecret
+              : SensitiveCredentialKind.secretAssignment,
+          maskedPreview: maskPreview(match.group(0) ?? ''),
+          blocking: blocking,
+          origin: origin,
+        ),
+      );
+    }
+
+    // 6a. 引号包裹的值：不按空白截断，避免带空格的密码只被遮住一半。
+    //     `\u0027` 是单引号，避免在 Dart 字符串里反复转义。
+    final quotedAssignment = RegExp(
+      '($assignmentKeys)["\u0027]?(\\s*[:=]\\s*)(["\u0027])([^"\u0027\\r\\n]{6,})\\3',
+      caseSensitive: false,
+    );
+    final quotedMatches = quotedAssignment
+        .allMatches(output)
+        .toList(growable: false);
+    if (quotedMatches.isNotEmpty) {
+      quotedMatches.forEach(recordAssignment);
+      output = output.replaceAllMapped(
+        quotedAssignment,
+        (match) =>
+            '${match.group(1)}${match.group(2)}'
+            '${match.group(3)}$redacted${match.group(3)}',
+      );
+    }
+
+    // 6b. 未加引号的值：长度门槛抑制 `password: true` 这类误判。
     final assignment = RegExp(
-      r'(totp[_-]?secret|mfa[_-]?secret|otp[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|secret|password|passwd|pwd)'
-      // 值只要求「非空白、非引号/分隔符」的连续片段：真实密码常含 @!#$ 等符号，
-      // 仅限字母数字会把这类凭证漏掉（V3.4.1 修复）。
-      r'\s*[:=]\s*["\u201c]?([^\s"\u201c\u201d,;]{8,})',
+      '($assignmentKeys)["\u0027]?(\\s*[:=]\\s*)'
+      r'([^\s"\u201c\u201d,;\u0027]{8,})',
       caseSensitive: false,
     );
     final assignmentMatches = assignment
         .allMatches(output)
         .toList(growable: false);
     if (assignmentMatches.isNotEmpty) {
-      for (final match in assignmentMatches) {
-        final key = (match.group(1) ?? '').toLowerCase();
-        final isMfa =
-            key.contains('totp') || key.contains('mfa') || key.contains('otp');
-        findings.add(
-          SensitiveFinding(
-            kind: isMfa
-                ? SensitiveCredentialKind.mfaSecret
-                : SensitiveCredentialKind.secretAssignment,
-            maskedPreview: maskPreview(match.group(0) ?? ''),
-            blocking: blocking,
-            origin: origin,
-          ),
-        );
-      }
+      assignmentMatches.forEach(recordAssignment);
       output = output.replaceAllMapped(
         assignment,
-        (match) => '${match.group(1)}=$redacted',
+        (match) => '${match.group(1)}${match.group(2)}$redacted',
       );
     }
 
@@ -280,11 +337,7 @@ class AiOutboundGuard {
       canBlock: false,
     );
 
-    return AiOutboundInspection(
-      originalLength: text.length,
-      text: output,
-      findings: List<SensitiveFinding>.unmodifiable(findings),
-    );
+    return output;
   }
 
   /// 按消息角色判定来源。
@@ -311,6 +364,10 @@ class AiOutboundGuard {
   /// 这些字段是协议标识符或枚举值：模型靠 `tool_calls[].id` 与
   /// `tool_call_id` 把调用和结果配对，靠 `role`/`type`/`name` 判定语义。
   /// 一旦被脱敏改写，请求会直接失效，因此这里明确保留（R01）。
+  ///
+  /// 注意：白名单只说明「这个位置是协议标识」，不说明「它的内容一定安全」。
+  /// 取值前还必须通过类型/格式/凭证特征校验（[preservedMessageFields] 只是
+  /// 第一道门），校验不通过一律按普通内容脱敏（V3.4.2 / F02）。
   static const Set<String> preservedMessageFields = <String>{
     'role',
     'tool_call_id',
@@ -322,6 +379,48 @@ class AiOutboundGuard {
     'tool_choice',
     'finish_reason',
   };
+
+  /// 协议标识允许的字符集与长度：工具名、tool_call_id、消息 id 都是这类形状。
+  ///
+  /// 带空白的「标识」不可能是真的协议字段，只可能是塞进来的自由文本。
+  static final RegExp _identifierPattern = RegExp(
+    r'^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,127}$',
+  );
+
+  /// 合法的消息角色枚举；其它取值说明字段被当成了自由文本容器。
+  static const Set<String> _protocolRoles = <String>{
+    'system',
+    'developer',
+    'user',
+    'assistant',
+    'tool',
+    'function',
+  };
+
+  /// `tool_choice` 允许的字符串枚举。
+  static const Set<String> _toolChoiceValues = <String>{
+    'none',
+    'auto',
+    'required',
+  };
+
+  /// JSON Schema 中「是实际值而不是声明」的键：默认值、示例都是真实数据。
+  static const Set<String> _schemaValueKeys = <String>{
+    'default',
+    'example',
+    'examples',
+    'const',
+  };
+
+  /// 结构化检查的最大嵌套深度。
+  static const int _maxDepth = 24;
+
+  /// 单段结构化内容的最大字符数。超过后不再解析，改用文本扫描，
+  /// 避免用户粘贴超大 JSON 时长时间阻塞发送流程。
+  static const int _maxStructuredChars = 256 * 1024;
+
+  /// 单次结构化检查的节点上限，抑制「一层数组套十万个键」的构造输入。
+  static const int _maxStructuredNodes = 20000;
 
   /// 结构化数据里「key 本身就是凭证」的字段名（归一化后比较）。
   static const Set<String> _sensitiveFieldNames = <String>{
@@ -433,11 +532,21 @@ class AiOutboundGuard {
           case 'function_call':
             safeMessage[key] = _sanitizeFunctionObject(value, origin, findings);
           case 'refusal':
-            safeMessage[key] = _sanitizeStructured(value, origin, findings);
+            safeMessage[key] = _sanitizeJsonValue(
+              value,
+              origin: origin,
+              findings: findings,
+            );
           default:
-            safeMessage[key] = preservedMessageFields.contains(key)
-                ? value
-                : _sanitizeStructured(value, origin, findings);
+            final protocol = _preservedProtocolValue(
+              key,
+              value,
+              origin,
+              findings,
+            );
+            safeMessage[key] = protocol != null
+                ? protocol.value
+                : _sanitizeJsonValue(value, origin: origin, findings: findings);
         }
       }
       safe.add(safeMessage);
@@ -499,9 +608,7 @@ class AiOutboundGuard {
     List<SensitiveFinding>? findings,
   ) {
     if (text.isEmpty) return text;
-    final inspection = inspect(text, origin: origin);
-    findings?.addAll(inspection.findings);
-    return inspection.text;
+    return _scanText(text, origin, findings);
   }
 
   static String _sanitizeJsonString(
@@ -509,24 +616,190 @@ class AiOutboundGuard {
     AiOutboundOrigin origin,
     List<SensitiveFinding>? findings,
   ) {
-    final trimmed = raw.trim();
-    // 只有真正的对象/数组才按 JSON 处理：裸字符串解码后再编码会多出引号。
-    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
-      return _record(raw, origin, findings);
-    }
-    Object? decoded;
-    try {
-      decoded = jsonDecode(trimmed);
-    } on Object {
-      // 解析失败说明不是合法 JSON，退回纯文本检查（此时不存在破坏结构的问题）。
-      return _record(raw, origin, findings);
-    }
+    final decoded = _tryDecodeJson(raw.trim());
+    // 不是合法 JSON：退回文本扫描（此时不存在「破坏结构」的问题）。
+    if (decoded == null) return _sanitizeText(raw, origin, findings);
     final sanitized = _sanitizeJsonValue(
-      decoded,
+      decoded.value,
       origin: origin,
       findings: findings,
     );
     return jsonEncode(sanitized);
+  }
+
+  /// 解析 JSON 对象/数组；标量与非法内容返回 `null`。
+  static _JsonCandidate? _tryDecodeJson(String text) {
+    if (text.length < 2 || text.length > _maxStructuredChars) return null;
+    if (!text.startsWith('{') && !text.startsWith('[')) return null;
+    try {
+      final value = jsonDecode(text);
+      if (value is Map || value is List) return _JsonCandidate(value);
+    } on Object {
+      return null;
+    }
+    return null;
+  }
+
+  /// 文本检查：先识别其中的 JSON，再对剩余文本做模式扫描。
+  ///
+  /// 为什么不能对整段文本直接跑正则：`{"password":"x"}` 被正则替换后
+  /// 会变成 `{"password=[已脱敏]"}` 这种既非法又难读的内容（V3.4.2 / F01）。
+  /// 因此先按「结构化 / 纯文本」切段，结构化段走字段级脱敏，纯文本段才走正则。
+  static String _sanitizeText(
+    String text,
+    AiOutboundOrigin origin,
+    List<SensitiveFinding>? findings,
+  ) {
+    if (text.isEmpty) return text;
+
+    // 整段就是 JSON：最常见（工具参数、工具返回、用户粘贴的配置）。
+    final whole = _tryDecodeJson(text.trim());
+    if (whole != null) {
+      return jsonEncode(
+        _sanitizeJsonValue(whole.value, origin: origin, findings: findings),
+      );
+    }
+
+    final buffer = StringBuffer();
+    var cursor = 0;
+    while (cursor < text.length) {
+      final start = _nextStructuredStart(text, cursor);
+      if (start < 0) {
+        buffer.write(_record(text.substring(cursor), origin, findings));
+        break;
+      }
+      if (start > cursor) {
+        buffer.write(_record(text.substring(cursor, start), origin, findings));
+      }
+      final end = _structuredEnd(text, start);
+      if (end <= start) {
+        // 括号没有闭合（或超出大小上限）：剩余部分按纯文本扫描。
+        buffer.write(_record(text.substring(start), origin, findings));
+        break;
+      }
+      final candidate = text.substring(start, end);
+      final decoded = _tryDecodeJson(candidate);
+      if (decoded == null) {
+        // `[链接](url)`、`{占位符}` 这类片段不是 JSON，按文本处理。
+        buffer.write(_record(candidate, origin, findings));
+      } else {
+        buffer.write(
+          jsonEncode(
+            _sanitizeJsonValue(
+              decoded.value,
+              origin: origin,
+              findings: findings,
+            ),
+          ),
+        );
+      }
+      cursor = end;
+    }
+    return buffer.toString();
+  }
+
+  /// 下一个可能是 JSON 起始的位置（`{` 或 `[`）。
+  static int _nextStructuredStart(String text, int from) {
+    final object = text.indexOf('{', from);
+    final array = text.indexOf('[', from);
+    if (object < 0) return array;
+    if (array < 0) return object;
+    return object < array ? object : array;
+  }
+
+  /// 从 [start] 处的括号开始找配对的结束位置（返回结束下标 +1）。
+  ///
+  /// 只做括号配对与字符串转义处理，不校验 JSON 语义：
+  /// 真正的合法性交给 [jsonDecode] 判断，避免维护第二套解析器。
+  static int _structuredEnd(String text, int start) {
+    final limit = start + _maxStructuredChars < text.length
+        ? start + _maxStructuredChars
+        : text.length;
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+    for (var index = start; index < limit; index++) {
+      final unit = text.codeUnitAt(index);
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (unit == 0x5C) {
+          escaped = true;
+        } else if (unit == 0x22) {
+          inString = false;
+        }
+        continue;
+      }
+      if (unit == 0x22) {
+        inString = true;
+        continue;
+      }
+      if (unit == 0x7B || unit == 0x5B) {
+        depth++;
+        continue;
+      }
+      if (unit == 0x7D || unit == 0x5D) {
+        depth--;
+        if (depth == 0) return index + 1;
+      }
+    }
+    return -1;
+  }
+
+  /// 协议标识字段的「必要豁免」：只有类型、形状与凭证特征都通过才原样保留。
+  ///
+  /// 之前按字段名直接信任 `id`/`name`，等于给任意内容开了后门：
+  /// 只要把它塞进 `{"id": "..."}` 就能绕过检查（V3.4.2 / F02）。
+  static _ProtocolValue? _preservedProtocolValue(
+    String key,
+    Object? value,
+    AiOutboundOrigin origin,
+    List<SensitiveFinding>? findings,
+  ) {
+    if (!preservedMessageFields.contains(key)) return null;
+    switch (key) {
+      case 'role':
+        if (value is String && _protocolRoles.contains(value.toLowerCase())) {
+          return _ProtocolValue(value);
+        }
+        return null;
+      case 'index':
+        if (value is int) return _ProtocolValue(value);
+        return null;
+      case 'tool_choice':
+        if (value is String && _toolChoiceValues.contains(value)) {
+          return _ProtocolValue(value);
+        }
+        return null;
+      case 'id':
+      case 'tool_call_id':
+      case 'name':
+      case 'type':
+      case 'model':
+      case 'finish_reason':
+        final identifier = _protocolIdentifier(value, origin, findings);
+        return identifier == null ? null : _ProtocolValue(identifier);
+      default:
+        return null;
+    }
+  }
+
+  /// 校验协议标识：必须是短标识形状，且自身不含凭证特征。
+  ///
+  /// 返回 `null` 表示「不能原样外发」，由调用方退回结构化脱敏。
+  static String? _protocolIdentifier(
+    Object? value,
+    AiOutboundOrigin origin,
+    List<SensitiveFinding>? findings,
+  ) {
+    if (value is! String) return null;
+    if (value.isEmpty || !_identifierPattern.hasMatch(value)) return null;
+    final probe = inspect(value, origin: origin);
+    if (probe.hasFindings) {
+      findings?.addAll(probe.findings);
+      return null;
+    }
+    return value;
   }
 
   static void _addFinding(
@@ -545,45 +818,48 @@ class AiOutboundGuard {
     );
   }
 
-  /// 结构化值脱敏：字段名与字段值同时检查（R02）。
+  /// 结构化值脱敏：**字段名与字段值同时检查**（R02 / F02 唯一实现）。
+  ///
+  /// 所有结构化入口（消息内容、工具参数、工具返回、厂商扩展字段、
+  /// 多模态分段、Schema 实际值）最终都走这里，避免多套规则互相不一致。
   static Object? _sanitizeJsonValue(
     Object? value, {
     required AiOutboundOrigin origin,
     List<SensitiveFinding>? findings,
     int depth = 0,
+    _SanitizeBudget? budget,
   }) {
-    // 嵌套过深（或恶意构造）时无法逐层安全检查：整体替换，拒绝原文外发。
-    if (depth > 24) {
+    final counter = budget ?? _SanitizeBudget();
+    // 嵌套过深 / 节点过多时无法逐层安全检查：整体替换，拒绝原文外发。
+    if (depth > _maxDepth || counter.nodes > _maxStructuredNodes) {
       if (value is String || value is Map || value is List) {
         _addFinding(
           findings,
           SensitiveCredentialKind.sensitiveField,
-          '嵌套层级过深',
+          '结构过深或过大',
           origin,
         );
         return redacted;
       }
       return value;
     }
+    counter.nodes++;
     if (value is String) {
-      final trimmed = value.trim();
-      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-        // 字段值本身可能就是一段 JSON 文本（工具参数常见）。
-        try {
-          final nested = jsonDecode(trimmed);
-          return jsonEncode(
-            _sanitizeJsonValue(
-              nested,
-              origin: origin,
-              findings: findings,
-              depth: depth + 1,
-            ),
-          );
-        } on Object {
-          // 不是合法 JSON，按普通文本处理。
-        }
+      // 字段值本身可能就是一段 JSON 文本（工具参数常见）。
+      final nested = _tryDecodeJson(value.trim());
+      if (nested != null) {
+        return jsonEncode(
+          _sanitizeJsonValue(
+            nested.value,
+            origin: origin,
+            findings: findings,
+            depth: depth + 1,
+            budget: counter,
+          ),
+        );
       }
-      return _record(value, origin, findings);
+      // 普通文本仍要识别其中内嵌的 JSON（例如「配置如下：{...}」）。
+      return _sanitizeText(value, origin, findings);
     }
     if (value is Map) {
       final safe = <String, Object?>{};
@@ -605,6 +881,7 @@ class AiOutboundGuard {
           origin: origin,
           findings: findings,
           depth: depth + 1,
+          budget: counter,
         );
       }
       return safe;
@@ -617,55 +894,43 @@ class AiOutboundGuard {
               origin: origin,
               findings: findings,
               depth: depth + 1,
+              budget: counter,
             ),
           )
           .toList(growable: false);
     }
     // 数字 / 布尔 / null 原样保留：实例 ID、任务 ID、IP、普通业务数字
     // 都在这里，不能被字符串替换误伤。
-    return value;
-  }
-
-  /// 通用结构化脱敏（不按字段名判定，只递归检查字符串值）。
-  static Object? _sanitizeStructured(
-    Object? value,
-    AiOutboundOrigin origin,
-    List<SensitiveFinding>? findings,
-  ) {
-    if (value is String) return _record(value, origin, findings);
-    if (value is Map) {
-      return <String, Object?>{
-        for (final entry in value.entries)
-          '${entry.key}': _sanitizeStructured(entry.value, origin, findings),
-      };
-    }
-    if (value is List) {
-      return value
-          .map((item) => _sanitizeStructured(item, origin, findings))
-          .toList(growable: false);
-    }
-    return value;
+    if (value == null || value is num || value is bool) return value;
+    // 未知类型（自定义对象、二进制等）无法做字段级检查：
+    // 不猜测内容，直接安全降级为脱敏（F02-10）。
+    _addFinding(
+      findings,
+      SensitiveCredentialKind.sensitiveField,
+      '不支持的结构类型',
+      origin,
+    );
+    return redacted;
   }
 
   /// 消息 `content`：字符串 / 多模态分段数组。
+  ///
+  /// 字符串统一走 [\_sanitizeText]：**普通聊天输入里的 JSON 同样会被识别**，
+  /// 不再只有工具返回才按结构处理（V3.4.2 / F01）。
   static Object? _sanitizeContent(
     Object? content,
     AiOutboundOrigin origin,
     List<SensitiveFinding>? findings,
   ) {
     if (content == null) return null;
-    if (content is String) {
-      // 工具返回内容通常是 JSON 文本，按结构脱敏才不会破坏格式。
-      return origin == AiOutboundOrigin.toolResult
-          ? _sanitizeJsonString(content, origin, findings)
-          : _record(content, origin, findings);
-    }
+    if (content is String) return _sanitizeText(content, origin, findings);
     if (content is List) {
       return content
           .map((part) => _sanitizeContentPart(part, origin, findings))
           .toList(growable: false);
     }
-    return _sanitizeStructured(content, origin, findings);
+    if (content is Map) return _sanitizeContentPart(content, origin, findings);
+    return _sanitizeJsonValue(content, origin: origin, findings: findings);
   }
 
   static Object? _sanitizeContentPart(
@@ -673,30 +938,41 @@ class AiOutboundGuard {
     AiOutboundOrigin origin,
     List<SensitiveFinding>? findings,
   ) {
-    if (part is! Map) return _sanitizeStructured(part, origin, findings);
+    if (part is! Map) {
+      return _sanitizeJsonValue(part, origin: origin, findings: findings);
+    }
     final safe = <String, Object?>{};
     for (final entry in part.entries) {
       final key = '${entry.key}';
       final value = entry.value;
       if (key == 'type') {
-        // 分段类型（text / image_url / input_audio）是协议枚举。
-        safe[key] = value;
+        // 分段类型（text / image_url / input_audio）是协议枚举，
+        // 但仍要校验类型与形状，不合格按普通内容处理。
+        final identifier = _protocolIdentifier(value, origin, findings);
+        safe[key] =
+            identifier ??
+            _sanitizeJsonValue(value, origin: origin, findings: findings);
         continue;
       }
       if (key == 'text') {
         if (value is String) {
-          safe[key] = _record(value, origin, findings);
+          safe[key] = _sanitizeText(value, origin, findings);
         } else if (value is Map && value['value'] is String) {
           safe[key] = <String, Object?>{
-            for (final item in value.entries) '${item.key}': item.value,
-            'value': _record('${value['value']}', origin, findings),
+            for (final item in value.entries)
+              if (item.key != 'value') '${item.key}': item.value,
+            'value': _sanitizeText('${value['value']}', origin, findings),
           };
         } else {
-          safe[key] = _sanitizeStructured(value, origin, findings);
+          safe[key] = _sanitizeJsonValue(
+            value,
+            origin: origin,
+            findings: findings,
+          );
         }
         continue;
       }
-      safe[key] = _sanitizeStructured(value, origin, findings);
+      safe[key] = _sanitizeJsonValue(value, origin: origin, findings: findings);
     }
     return safe;
   }
@@ -707,11 +983,13 @@ class AiOutboundGuard {
     AiOutboundOrigin origin,
     List<SensitiveFinding>? findings,
   ) {
-    if (value is! List) return _sanitizeStructured(value, origin, findings);
+    if (value is! List) {
+      return _sanitizeJsonValue(value, origin: origin, findings: findings);
+    }
     return value
         .map((item) {
           if (item is! Map) {
-            return _sanitizeStructured(item, origin, findings);
+            return _sanitizeJsonValue(item, origin: origin, findings: findings);
           }
           final safe = <String, Object?>{};
           for (final entry in item.entries) {
@@ -724,9 +1002,19 @@ class AiOutboundGuard {
               );
               continue;
             }
-            safe[key] = preservedMessageFields.contains(key)
-                ? entry.value
-                : _sanitizeStructured(entry.value, origin, findings);
+            final protocol = _preservedProtocolValue(
+              key,
+              entry.value,
+              origin,
+              findings,
+            );
+            safe[key] = protocol != null
+                ? protocol.value
+                : _sanitizeJsonValue(
+                    entry.value,
+                    origin: origin,
+                    findings: findings,
+                  );
           }
           return safe;
         })
@@ -739,56 +1027,87 @@ class AiOutboundGuard {
     AiOutboundOrigin origin,
     List<SensitiveFinding>? findings,
   ) {
-    if (value is! Map) return _sanitizeStructured(value, origin, findings);
+    if (value is! Map) {
+      return _sanitizeJsonValue(value, origin: origin, findings: findings);
+    }
     final safe = <String, Object?>{};
     for (final entry in value.entries) {
       final key = '${entry.key}';
       final raw = entry.value;
       if (key == 'name') {
-        // 工具名称必须原样保留，否则模型侧无法识别调用。
-        safe[key] = raw;
+        // 工具名称通常必须原样保留，否则模型侧无法识别调用；
+        // 但名称里塞凭证时不能原样外发，改为脱敏（安全降级）。
+        final identifier = _protocolIdentifier(raw, origin, findings);
+        safe[key] = identifier ?? redacted;
         continue;
       }
       if (key == 'arguments') {
         safe[key] = raw is String
             ? _sanitizeJsonString(raw, origin, findings)
-            : _sanitizeStructured(raw, origin, findings);
+            : _sanitizeJsonValue(raw, origin: origin, findings: findings);
         continue;
       }
-      safe[key] = _sanitizeStructured(raw, origin, findings);
+      safe[key] = _sanitizeJsonValue(raw, origin: origin, findings: findings);
     }
     return safe;
   }
 
-  /// 工具 schema：只脱敏 `description` 文本，保留 name / parameters 结构。
+  /// 工具 schema：脱敏描述文本与实际值，保留 name / parameters 结构与声明。
   ///
   /// 必须递归（`function.description`、`parameters.*.description` 都在多层里），
   /// 但**不能**按字段名脱敏：`parameters.properties.api_key` 里的 `api_key`
   /// 是参数名，它的值是类型声明（`string`），清掉会让模型无法生成合法参数。
-  static Object? _sanitizeToolSchema(
-    Object? value, {
-    bool inDescription = false,
-  }) {
+  ///
+  /// `default` / `example` / `examples` / `const` 是**实际值**而不是声明，
+  /// 必须按结构化规则（字段名 + 字段值）检查（V3.4.2 / F02-8）。
+  static Object? _sanitizeToolSchema(Object? value, {bool inText = false}) {
     if (value is String) {
-      if (!inDescription) return value;
+      if (!inText) return value;
       return inspect(value, origin: AiOutboundOrigin.businessData).text;
     }
     if (value is Map) {
-      return <String, Object?>{
-        for (final entry in value.entries)
-          '${entry.key}': _sanitizeToolSchema(
+      final safe = <String, Object?>{};
+      for (final entry in value.entries) {
+        final key = '${entry.key}';
+        if (key == 'description') {
+          safe[key] = _sanitizeToolSchema(entry.value, inText: true);
+          continue;
+        }
+        if (_schemaValueKeys.contains(key)) {
+          safe[key] = _sanitizeJsonValue(
             entry.value,
-            inDescription: '${entry.key}' == 'description',
-          ),
-      };
+            origin: AiOutboundOrigin.businessData,
+          );
+          continue;
+        }
+        safe[key] = _sanitizeToolSchema(entry.value);
+      }
+      return safe;
     }
     if (value is List) {
       return value
-          .map(
-            (item) => _sanitizeToolSchema(item, inDescription: inDescription),
-          )
+          .map((item) => _sanitizeToolSchema(item, inText: inText))
           .toList(growable: false);
     }
     return value;
   }
+}
+
+/// 解析成功的 JSON 候选值。
+class _JsonCandidate {
+  const _JsonCandidate(this.value);
+
+  final Object? value;
+}
+
+/// 协议字段的保留结果。用包装类区分「不适用」与「值为 null」。
+class _ProtocolValue {
+  const _ProtocolValue(this.value);
+
+  final Object value;
+}
+
+/// 单次结构化检查的节点预算。
+class _SanitizeBudget {
+  int nodes = 0;
 }

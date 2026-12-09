@@ -11,7 +11,7 @@
 
 ## 2. 当前版本
 
-- 应用版本：`3.4.1`（`AppConstants.appVersion`，名称「安全加固与国际化补全」）
+- 应用版本：`3.4.2`（`AppConstants.appVersion`，名称「二次审计边界修复」）
 - 应用标识：Android `applicationId` / `namespace` 与 iOS Bundle ID 均为
   `io.github.zgx.toolbox`（V3.4.0 起长期使用，见 `docs/PACKAGE_MIGRATION.md`）
 - 数据库 schema：`7`（`AppConstants.databaseVersion`）
@@ -126,6 +126,11 @@ Presentation → Domain → Data
 - 结构化数据必须按**字段名 + 字段值**同时脱敏（`sanitizeJsonString`），
   禁止用字符串替换改 JSON（会把合法 JSON 改坏）；工具 schema 只脱敏
   `description`，禁止按字段名清空 `parameters`（那是参数名不是凭证值）。
+- **结构化检查只有一套实现**（`_sanitizeJsonValue`）：普通聊天里的 JSON、
+  Markdown 代码块、工具参数、工具返回、厂商扩展字段、Schema 的
+  `default`/`examples` 都走同一条路径，禁止新增第二套脱敏逻辑。
+- 协议标识字段只有「类型 + 形状 + 凭证特征」都通过才原样放行，
+  不得只因字段名叫 `id`/`name` 就信任其内容（V3.4.2 / F02）。
 - 用户输入命中凭证 → 阻止发送；业务数据/工具结果 → 脱敏后发送。
 - 写入类操作必须 `prepare_*` → 用户确认 → `AiOperationExecutor`。
 - 不注册 MFA 密钥读取工具；不把聊天历史混入 OCR 请求。
@@ -165,7 +170,7 @@ Presentation → Domain → Data
 ## 15. 测试
 
 ```bash
-flutter test                                     # 全量（当前 628 例）
+flutter test                                     # 全量（当前 659 例）
 flutter test test/task_service_test.dart         # 单文件
 flutter test --coverage                          # 覆盖率
 ```

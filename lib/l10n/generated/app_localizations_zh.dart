@@ -1511,4 +1511,74 @@ class AppLocalizationsZh extends AppLocalizations {
   String mfaImportFavorites(int count) {
     return '收藏状态未能应用 $count 个';
   }
+
+  @override
+  String restoreSummaryImported(int count) {
+    return '已合并 $count 条记录';
+  }
+
+  @override
+  String restoreSummarySkipped(int count) {
+    return '跳过已存在 $count 条';
+  }
+
+  @override
+  String restoreSummaryFilesRestored(int count) {
+    return '恢复附件 $count 个';
+  }
+
+  @override
+  String restoreSummaryFilesSkipped(int count) {
+    return '附件已存在 $count 个';
+  }
+
+  @override
+  String restoreSummaryFilesFailed(int count) {
+    return '附件失败 $count 个';
+  }
+
+  @override
+  String restoreSummaryFilesConflict(int count) {
+    return '附件冲突 $count 个（已保留本地文件）';
+  }
+
+  @override
+  String get restoreSummaryNotificationsPending => '提醒待重新同步';
+
+  @override
+  String get restoreSummaryFtsPending => '搜索索引待重建';
+
+  @override
+  String get restoreSummaryPartial => '部分成功，请查看提示';
+
+  @override
+  String restoreWarningAttachmentsFailed(int count) {
+    return '有 $count 个附件未能写入，相关文档的附件可能暂时无法打开';
+  }
+
+  @override
+  String restoreWarningAttachmentConflicts(int count) {
+    return '有 $count 个附件与本地同名文件内容不同，已保留本地文件；如需备份版本请手动处理';
+  }
+
+  @override
+  String get restoreWarningFtsFailed => '知识库全文索引重建失败，搜索可能不完整；重新打开应用后会再试一次';
+
+  @override
+  String get restoreWarningNotifications => '备份数据已恢复，但本地提醒需要重新同步（可在设置中手动校准）';
+
+  @override
+  String get errMfaReplaceInProgress => '该账号正在更换密钥，请稍后重试';
+
+  @override
+  String get errMfaReplaceStale => '账号信息已被其他操作修改，请刷新后重试';
+
+  @override
+  String get errMfaAccountDeleted => '账号已被删除，无法更换密钥';
+
+  @override
+  String get errMfaSecretReplaceFailed => '保存新密钥失败，原密钥保持不变，请检查系统安全存储后重试';
+
+  @override
+  String get errMfaParamCommitFailed => '更新账号参数失败，原密钥与旧参数仍然可用，请重试';
 }

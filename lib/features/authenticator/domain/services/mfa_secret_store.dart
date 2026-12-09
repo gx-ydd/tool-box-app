@@ -40,8 +40,20 @@ class MfaSecretStore {
       '${legacyKeyOf(accountId)}.pending';
 
   /// 轮换后的新引用。
-  static String rotatedKeyOf(String accountId, DateTime at) =>
-      '${legacyKeyOf(accountId)}.r${at.millisecondsSinceEpoch}';
+  ///
+  /// [operationId] 会追加到时间戳之后（V3.4.2）：毫秒时间戳在快速连续替换时
+  /// 可能重复，若两次轮换落到同一个引用，第二次写入会覆盖第一次的密钥，
+  /// 轮换日志里的「上一引用」也会失去意义。
+  static String rotatedKeyOf(
+    String accountId,
+    DateTime at, {
+    String? operationId,
+  }) {
+    final suffix = operationId == null || operationId.isEmpty
+        ? ''
+        : '.$operationId';
+    return '${legacyKeyOf(accountId)}.r${at.millisecondsSinceEpoch}$suffix';
+  }
 
   /// 轮换日志键：记录「上一个密钥引用 + 与之匹配的算法参数」。
   ///

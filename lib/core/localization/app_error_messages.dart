@@ -42,6 +42,11 @@ class AppErrorMessages {
   static const String mfaSecretMissing = 'mfa.secret_missing';
   static const String mfaExportNeedsReauth = 'mfa.export_needs_reauth';
   static const String mfaExportSessionExpired = 'mfa.export_session_expired';
+  static const String mfaReplaceInProgress = 'mfa.replace_in_progress';
+  static const String mfaReplaceStale = 'mfa.replace_stale';
+  static const String mfaAccountDeleted = 'mfa.account_deleted';
+  static const String mfaSecretReplaceFailed = 'mfa.secret_replace_failed';
+  static const String mfaParamCommitFailed = 'mfa.param_commit_failed';
 
   /// 按 code 取本地化文案；未登记时返回 `null`，由调用方回退到原 message。
   static String? resolve(String? code, Map<String, Object?>? params) {
@@ -102,6 +107,16 @@ class AppErrorMessages {
         return l10n.errMfaExportNeedsReauth;
       case mfaExportSessionExpired:
         return l10n.errMfaExportSessionExpired;
+      case mfaReplaceInProgress:
+        return l10n.errMfaReplaceInProgress;
+      case mfaReplaceStale:
+        return l10n.errMfaReplaceStale;
+      case mfaAccountDeleted:
+        return l10n.errMfaAccountDeleted;
+      case mfaSecretReplaceFailed:
+        return l10n.errMfaSecretReplaceFailed;
+      case mfaParamCommitFailed:
+        return l10n.errMfaParamCommitFailed;
       default:
         return null;
     }

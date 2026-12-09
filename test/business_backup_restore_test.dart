@@ -551,7 +551,7 @@ void main() {
       expect(utf8.decode(restored!), 'attachment-content');
     });
 
-    test('附件已存在时跳过，不覆盖', () async {
+    test('附件已存在且内容不同：保留本地文件并记为冲突，不算跳过成功', () async {
       final bytes = utf8.encode('old');
       final existing = await harness.fileStorage.resolve(
         'knowledge_files/aa/test.bin',
@@ -568,7 +568,9 @@ void main() {
         file: file,
         password: _password,
       );
-      expect(result.skippedFiles, 1);
+      // F03：内容不同说明是用户原文件，既不能覆盖，也不能算「已恢复」。
+      expect(result.conflictFiles, 1);
+      expect(result.skippedFiles, 0);
       expect(result.restoredFiles, 0);
       final current = await harness.fileStorage.readBytes(
         'knowledge_files/aa/test.bin',

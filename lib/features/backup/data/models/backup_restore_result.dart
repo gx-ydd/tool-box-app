@@ -1,10 +1,17 @@
+import '../../../../core/localization/app_l10n.dart';
+
 /// 恢复结果。
 ///
-/// 语义（V3.3.1）：
+/// 语义（V3.3.1 / V3.4.2）：
 /// - [imported] 实际新增成功的记录数（不含被跳过的重复记录）；
 /// - [skipped] 因主键已存在而跳过的记录数；
 /// - [failed] 整体恢复模式下为空：任何必要数据失败都会整体回滚并抛出异常；
+/// - [conflictFiles] 目标位置已有内容不同的用户文件而被保留的附件数，
+///   既不算成功也不算失败，必须让用户看到；
 /// - [warnings] 数据已恢复但需要用户注意的项（附件/通知/FTS）。
+///
+/// 摘要按**当前语言**生成（与通知对账摘要一致）：结果会被持久化到记录表，
+/// 因此语言切换后历史记录仍显示当时的语言，这是刻意取舍。
 class BackupRestoreResult {
   const BackupRestoreResult({
     required this.imported,
@@ -13,6 +20,7 @@ class BackupRestoreResult {
     this.restoredFiles = 0,
     this.skippedFiles = 0,
     this.failedFiles = 0,
+    this.conflictFiles = 0,
     this.warnings = const <String>[],
     this.status = 'success',
     this.notificationsSynced = true,
@@ -26,6 +34,10 @@ class BackupRestoreResult {
   final int restoredFiles;
   final int skippedFiles;
   final int failedFiles;
+
+  /// 目标已存在内容不同的用户文件，按合并语义保留原文件的附件数。
+  final int conflictFiles;
+
   final List<String> warnings;
 
   /// `success` 或 `partial_success`。
@@ -53,14 +65,32 @@ class BackupRestoreResult {
   ///
   /// 部分成功时必须说清楚「哪一项没完成」，不能笼统写成全部成功。
   String get summary {
-    final buffer = StringBuffer('已合并 $importedTotal 条记录');
-    if (skippedTotal > 0) buffer.write('，跳过已存在 $skippedTotal 条');
-    if (restoredFiles > 0) buffer.write('，恢复附件 $restoredFiles 个');
-    if (skippedFiles > 0) buffer.write('，附件已存在 $skippedFiles 个');
-    if (failedFiles > 0) buffer.write('，附件失败 $failedFiles 个');
-    if (!notificationsSynced) buffer.write('，提醒待重新同步');
-    if (ftsFailed) buffer.write('，搜索索引待重建');
-    if (isPartial) buffer.write('（部分成功，请查看提示）');
-    return buffer.toString();
+    final strings = AppL10n.strings;
+    final parts = <String>[strings.restoreSummaryImported(importedTotal)];
+    if (skippedTotal > 0) {
+      parts.add(strings.restoreSummarySkipped(skippedTotal));
+    }
+    if (restoredFiles > 0) {
+      parts.add(strings.restoreSummaryFilesRestored(restoredFiles));
+    }
+    if (skippedFiles > 0) {
+      parts.add(strings.restoreSummaryFilesSkipped(skippedFiles));
+    }
+    if (failedFiles > 0) {
+      parts.add(strings.restoreSummaryFilesFailed(failedFiles));
+    }
+    if (conflictFiles > 0) {
+      parts.add(strings.restoreSummaryFilesConflict(conflictFiles));
+    }
+    if (!notificationsSynced) {
+      parts.add(strings.restoreSummaryNotificationsPending);
+    }
+    if (ftsFailed) {
+      parts.add(strings.restoreSummaryFtsPending);
+    }
+    if (isPartial) {
+      parts.add(strings.restoreSummaryPartial);
+    }
+    return parts.join(strings.commonListSeparator);
   }
 }

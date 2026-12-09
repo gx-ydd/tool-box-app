@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:zodiac/core/database/app_database.dart';
 import 'package:zodiac/core/exceptions/app_exception.dart';
+import 'package:zodiac/core/localization/app_error_messages.dart';
 import 'package:zodiac/core/security/biometric_service.dart';
 import 'package:zodiac/core/services/secure_storage_service.dart';
 import 'package:zodiac/core/utils/logger_utils.dart';
@@ -58,6 +60,41 @@ class _FaultyStorage extends SecureStorageService {
   Future<bool> containsKey(String key) async => data.containsKey(key);
 }
 
+/// 可在指定写入点暂停的安全存储，用于构造**真实**并发竞争。
+///
+/// 只预先写入 pendingRef 再调用一次 replaceSecret 不构成并发验证：
+/// 必须让第一个替换停在阶段中途，第二个请求才有机会与它重叠。
+class _GatedStorage extends _FaultyStorage {
+  Completer<void>? gate;
+  String? gatePattern;
+  final Completer<void> entered = Completer<void>();
+
+  void openGate(String pattern) {
+    gatePattern = pattern;
+    gate = Completer<void>();
+  }
+
+  void release() {
+    final pendingGate = gate;
+    gate = null;
+    if (pendingGate != null && !pendingGate.isCompleted) {
+      pendingGate.complete();
+    }
+  }
+
+  @override
+  Future<void> write(String key, String value) async {
+    final currentGate = gate;
+    if (currentGate != null &&
+        gatePattern != null &&
+        key.contains(gatePattern!)) {
+      if (!entered.isCompleted) entered.complete();
+      await currentGate.future;
+    }
+    return super.write(key, value);
+  }
+}
+
 /// 可注入 SQLite 更新故障的 DAO。
 class _FailingUpdateDao extends MfaAccountDao {
   _FailingUpdateDao(super.db);
@@ -97,7 +134,7 @@ class _Harness {
 
   final Directory directory;
   final AppDatabase database;
-  final _FaultyStorage storage;
+  final _GatedStorage storage;
   final MfaLockService lockService;
   final MfaSecretStore secretStore;
   final MfaAccountService accountService;
@@ -125,7 +162,7 @@ Future<_Harness> _createHarness() async {
   final accountDao = _FailingUpdateDao(database.db);
   final relationDao = AssetMfaRelationDao(database.db);
   final categoryService = MfaCategoryService(dao: categoryDao);
-  final storage = _FaultyStorage();
+  final storage = _GatedStorage();
   final lockService = MfaLockService(
     authenticator: _AlwaysOkAuthenticator(),
     idleSeconds: 0,
@@ -561,8 +598,19 @@ void main() {
         reason: '旧密钥可能仍然有效，不能删除',
       );
     });
+  });
 
-    test('并发替换被拒绝：上一次轮换未清理完成时不允许再次替换', () async {
+  group('F05 并发竞争与过期对象保护', () {
+    Future<List<String>> rotatedRefs() async {
+      final rotated = RegExp(r'\.r\d');
+      return harness.storage.data.keys
+          .where(
+            (key) => key.startsWith('mfa.secret.v1.') && rotated.hasMatch(key),
+          )
+          .toList(growable: false);
+    }
+
+    test('上一次轮换未清理完成时拒绝再次替换（崩溃残留保护）', () async {
       final account = await createAccount();
       // 伪造一个未清理的临时引用，模拟上一次轮换异常退出。
       harness.storage.data[MfaSecretStore.pendingKeyOf(account.id)] = newSecret;
@@ -577,15 +625,217 @@ void main() {
         ),
         throwsA(
           isA<AppException>().having(
-            (error) => error.message,
-            'message',
-            contains('尚未完成'),
+            (error) => error.code,
+            'code',
+            AppErrorMessages.mfaReplaceInProgress,
           ),
         ),
       );
       // 元数据未被改动。
       final reloaded = await harness.accountDao.findById(account.id);
       expect(reloaded!.secretRef, account.secretRef);
+    });
+
+    test('同一账号两次替换重叠：第二次被账号级互斥拒绝，第一次正常完成', () async {
+      final account = await createAccount();
+      // 让第一次替换停在「写临时引用」阶段，制造真实的并发窗口。
+      harness.storage.openGate('.pending');
+      final first = harness.accountService.replaceSecret(
+        account: account,
+        secret: newSecret,
+        algorithm: MfaAlgorithm.sha256,
+        digits: 8,
+        periodSeconds: 60,
+      );
+      await harness.storage.entered.future;
+
+      // 第二次与第一次的初始检查重叠，必须被拒绝而不是覆盖临时引用。
+      await expectLater(
+        harness.accountService.replaceSecret(
+          account: account,
+          secret: oldSecret,
+          algorithm: MfaAlgorithm.sha1,
+          digits: 6,
+          periodSeconds: 30,
+        ),
+        throwsA(
+          isA<AppException>().having(
+            (error) => error.code,
+            'code',
+            AppErrorMessages.mfaReplaceInProgress,
+          ),
+        ),
+      );
+
+      harness.storage.release();
+      final updated = await first;
+      expect(updated.secretRef, contains('.r'));
+      expect(harness.storage.data[updated.secretRef], newSecret);
+      final reloaded = await harness.accountDao.findById(account.id);
+      expect(reloaded!.secretRef, updated.secretRef);
+      expect(reloaded.algorithm, MfaAlgorithm.sha256);
+    });
+
+    test('替换期间被锁定：补偿清理新引用，旧密钥与旧参数仍可用', () async {
+      final account = await createAccount();
+      harness.storage.openGate('.pending');
+      final future = harness.accountService.replaceSecret(
+        account: account,
+        secret: newSecret,
+        algorithm: MfaAlgorithm.sha256,
+        digits: 8,
+        periodSeconds: 60,
+      );
+      await harness.storage.entered.future;
+
+      // 用户切走应用：空闲/后台锁定让会话代际变化。
+      harness.lockService.lock();
+      harness.storage.release();
+
+      await expectLater(
+        future,
+        throwsA(
+          isA<AppException>().having(
+            (error) => error.type,
+            'type',
+            AppErrorType.unauthorized,
+          ),
+        ),
+      );
+      expect(await rotatedRefs(), isEmpty, reason: '锁定后不得留下新引用');
+      expect(
+        harness.storage.data.containsKey(
+          MfaSecretStore.pendingKeyOf(account.id),
+        ),
+        isFalse,
+      );
+      final reloaded = await harness.accountDao.findById(account.id);
+      expect(reloaded!.secretRef, account.secretRef);
+      expect(reloaded.algorithm, MfaAlgorithm.sha1);
+      expect(harness.storage.data[account.secretRef], oldSecret);
+    });
+
+    test('替换期间账号被删除：不写入任何引用，报账号已删除', () async {
+      final account = await createAccount();
+      harness.storage.openGate('.pending');
+      final future = harness.accountService.replaceSecret(
+        account: account,
+        secret: newSecret,
+        algorithm: MfaAlgorithm.sha1,
+        digits: 6,
+        periodSeconds: 30,
+      );
+      await harness.storage.entered.future;
+
+      await harness.accountDao.delete(account.id);
+      harness.storage.release();
+
+      await expectLater(
+        future,
+        throwsA(
+          isA<AppException>().having(
+            (error) => error.code,
+            'code',
+            AppErrorMessages.mfaAccountDeleted,
+          ),
+        ),
+      );
+      expect(await rotatedRefs(), isEmpty);
+      expect(await harness.accountDao.findById(account.id), isNull);
+    });
+
+    test('过期账号对象不会覆盖已完成的修改', () async {
+      final account = await createAccount();
+      // 另一个入口（编辑页）先完成了一次改名。
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+      await harness.accountService.updateMetadata(
+        account: account,
+        accountName: 'renamed@example.com',
+        issuer: 'GitHub',
+        categoryId: account.categoryId,
+        algorithm: MfaAlgorithm.sha1,
+        digits: 6,
+        periodSeconds: 30,
+      );
+
+      await expectLater(
+        harness.accountService.replaceSecret(
+          account: account,
+          secret: newSecret,
+          algorithm: MfaAlgorithm.sha256,
+          digits: 8,
+          periodSeconds: 60,
+        ),
+        throwsA(
+          isA<AppException>().having(
+            (error) => error.code,
+            'code',
+            AppErrorMessages.mfaReplaceStale,
+          ),
+        ),
+      );
+
+      expect(await rotatedRefs(), isEmpty);
+      final reloaded = await harness.accountDao.findById(account.id);
+      expect(
+        reloaded!.accountName,
+        'renamed@example.com',
+        reason: '不得用旧对象覆盖新修改',
+      );
+      expect(reloaded.secretRef, account.secretRef);
+      expect(harness.storage.data[account.secretRef], oldSecret);
+    });
+
+    test('不同账号的替换互不阻塞', () async {
+      final first = await createAccount();
+      final second = await harness.accountService.create(
+        MfaAccountDraft(
+          secret: oldSecret,
+          issuer: 'GitLab',
+          accountName: 'backup@example.com',
+        ),
+      );
+
+      final results = await Future.wait(<Future<MfaAccount>>[
+        harness.accountService.replaceSecret(
+          account: first,
+          secret: newSecret,
+          algorithm: MfaAlgorithm.sha1,
+          digits: 6,
+          periodSeconds: 30,
+        ),
+        harness.accountService.replaceSecret(
+          account: second,
+          secret: newSecret,
+          algorithm: MfaAlgorithm.sha256,
+          digits: 8,
+          periodSeconds: 60,
+        ),
+      ]);
+
+      expect(results.every((item) => item.secretRef.contains('.r')), isTrue);
+      expect(results[0].secretRef, isNot(results[1].secretRef));
+    });
+
+    test('轮换引用包含唯一 operationId，不会因时间戳相同而重名', () async {
+      final account = await createAccount();
+      final first = await harness.accountService.replaceSecret(
+        account: account,
+        secret: newSecret,
+        algorithm: MfaAlgorithm.sha1,
+        digits: 6,
+        periodSeconds: 30,
+      );
+      final second = await harness.accountService.replaceSecret(
+        account: first,
+        secret: oldSecret,
+        algorithm: MfaAlgorithm.sha1,
+        digits: 6,
+        periodSeconds: 30,
+      );
+
+      expect(first.secretRef, isNot(second.secretRef));
+      expect(harness.storage.data[second.secretRef], oldSecret);
     });
   });
 }

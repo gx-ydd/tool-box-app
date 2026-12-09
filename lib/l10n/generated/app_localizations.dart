@@ -2924,6 +2924,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count} favorites not applied'**
   String mfaImportFavorites(int count);
+
+  /// No description provided for @restoreSummaryImported.
+  ///
+  /// In en, this message translates to:
+  /// **'Merged {count} records'**
+  String restoreSummaryImported(int count);
+
+  /// No description provided for @restoreSummarySkipped.
+  ///
+  /// In en, this message translates to:
+  /// **'skipped {count} existing'**
+  String restoreSummarySkipped(int count);
+
+  /// No description provided for @restoreSummaryFilesRestored.
+  ///
+  /// In en, this message translates to:
+  /// **'restored {count} attachments'**
+  String restoreSummaryFilesRestored(int count);
+
+  /// No description provided for @restoreSummaryFilesSkipped.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} attachments already present'**
+  String restoreSummaryFilesSkipped(int count);
+
+  /// No description provided for @restoreSummaryFilesFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} attachments failed'**
+  String restoreSummaryFilesFailed(int count);
+
+  /// No description provided for @restoreSummaryFilesConflict.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} attachment conflicts (local files kept)'**
+  String restoreSummaryFilesConflict(int count);
+
+  /// No description provided for @restoreSummaryNotificationsPending.
+  ///
+  /// In en, this message translates to:
+  /// **'reminders awaiting re-sync'**
+  String get restoreSummaryNotificationsPending;
+
+  /// No description provided for @restoreSummaryFtsPending.
+  ///
+  /// In en, this message translates to:
+  /// **'search index awaiting rebuild'**
+  String get restoreSummaryFtsPending;
+
+  /// No description provided for @restoreSummaryPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'partially successful, see details'**
+  String get restoreSummaryPartial;
+
+  /// No description provided for @restoreWarningAttachmentsFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} attachments could not be written; the related documents may be temporarily unavailable'**
+  String restoreWarningAttachmentsFailed(int count);
+
+  /// No description provided for @restoreWarningAttachmentConflicts.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} attachments differ from existing local files, which were kept; handle manually if you need the backup copies'**
+  String restoreWarningAttachmentConflicts(int count);
+
+  /// No description provided for @restoreWarningFtsFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to rebuild the knowledge full-text index; search may be incomplete (retried on next launch)'**
+  String get restoreWarningFtsFailed;
+
+  /// No description provided for @restoreWarningNotifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup data restored, but local reminders need re-syncing (calibrate manually in settings)'**
+  String get restoreWarningNotifications;
+
+  /// No description provided for @errMfaReplaceInProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'This account is already changing its key, please try again later'**
+  String get errMfaReplaceInProgress;
+
+  /// No description provided for @errMfaReplaceStale.
+  ///
+  /// In en, this message translates to:
+  /// **'The account was modified by another operation, please refresh and try again'**
+  String get errMfaReplaceStale;
+
+  /// No description provided for @errMfaAccountDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'The account has been deleted, its key cannot be replaced'**
+  String get errMfaAccountDeleted;
+
+  /// No description provided for @errMfaSecretReplaceFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to save the new key. The original key is unchanged; check the system secure storage and retry'**
+  String get errMfaSecretReplaceFailed;
+
+  /// No description provided for @errMfaParamCommitFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to update the account parameters. The original key and parameters are still valid, please retry'**
+  String get errMfaParamCommitFailed;
 }
 
 class _AppLocalizationsDelegate
